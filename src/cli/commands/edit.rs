@@ -3,7 +3,6 @@ use crate::queue::{parse_priority_value, Queue, Source, UpdateAttrs, VALID_STATU
 use crate::EditArgs;
 use anyhow::Result;
 use clap::builder::{StyledStr, Styles};
-use std::path::PathBuf;
 
 pub fn after_help(styles: &Styles) -> StyledStr {
     HelpDoc::new()
@@ -21,9 +20,7 @@ pub fn after_help(styles: &Styles) -> StyledStr {
 }
 
 /// Execute the `sq edit` command.
-pub fn execute(args: &EditArgs, queue_path: PathBuf) -> Result<i32> {
-    let queue = Queue::new(queue_path);
-
+pub fn execute(args: &EditArgs, queue: Queue) -> Result<i32> {
     let id = match &args.id {
         Some(ref id) => id.as_str(),
         None => {

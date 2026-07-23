@@ -6,7 +6,6 @@ use anyhow::Result;
 use clap::builder::{StyledStr, Styles};
 use std::collections::HashSet;
 use std::io::Write;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 pub fn after_help(styles: &Styles) -> StyledStr {
@@ -61,9 +60,7 @@ pub fn after_help(styles: &Styles) -> StyledStr {
 }
 
 /// Execute the `sq list` command.
-pub fn execute(args: &ListArgs, queue_path: PathBuf) -> Result<i32> {
-    let queue = Queue::new(queue_path);
-
+pub fn execute(args: &ListArgs, queue: Queue) -> Result<i32> {
     for status in &args.status {
         if !VALID_DISPLAY_STATUSES.contains(&status.as_str()) {
             eprintln!(

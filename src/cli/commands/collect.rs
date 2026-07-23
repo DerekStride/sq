@@ -5,7 +5,6 @@ use crate::CollectArgs;
 use anyhow::Result;
 use clap::builder::{StyledStr, Styles};
 use std::io::{IsTerminal, Read};
-use std::path::PathBuf;
 
 pub fn after_help(styles: &Styles) -> StyledStr {
     HelpDoc::new()
@@ -38,7 +37,7 @@ pub fn after_help(styles: &Styles) -> StyledStr {
 }
 
 /// Execute the `sq collect` command.
-pub fn execute(args: &CollectArgs, queue_path: PathBuf) -> Result<i32> {
+pub fn execute(args: &CollectArgs, queue: Queue) -> Result<i32> {
     if !args.by_file {
         eprintln!("Error: collect requires a split mode (currently only --by-file is supported)");
         return Ok(1);
@@ -157,7 +156,6 @@ pub fn execute(args: &CollectArgs, queue_path: PathBuf) -> Result<i32> {
         });
     }
 
-    let queue = Queue::new(queue_path);
     let items = queue.push_many_with_description(new_items)?;
 
     if args.json {

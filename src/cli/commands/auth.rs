@@ -50,16 +50,13 @@ fn login(args: &AuthLoginArgs) -> Result<i32> {
 
 fn status(args: &AuthStatusArgs) -> Result<i32> {
     let server = normalize_server(args.server.as_deref().unwrap_or(DEFAULT_SERVER))?;
-    let token = match std::env::var("SQ_TOKEN") {
-        Ok(token) if !token.trim().is_empty() => token,
-        _ => match credentials()?.get(&server)? {
-            Some(token) => token,
-            None => {
-                eprintln!("Not authenticated with {server}.");
-                eprintln!("Run `sq auth login --server {server}`.");
-                return Ok(1);
-            }
-        },
+    let token = match token_for_server(&server)? {
+        Some(token) => token,
+        None => {
+            eprintln!("Not authenticated with {server}.");
+            eprintln!("Run `sq auth login --server {server}`.");
+            return Ok(1);
+        }
     };
 
     let client = auth_client()?;
@@ -173,7 +170,7 @@ fn current_user(client: &Client, server: &str, token: &str) -> Result<CurrentUse
         .context("Server returned an invalid identity response")
 }
 
-fn normalize_server(input: &str) -> Result<String> {
+pub(crate) fn normalize_server(input: &str) -> Result<String> {
     let mut url =
         reqwest::Url::parse(input).with_context(|| format!("Invalid server URL: {input}"))?;
     let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"));
@@ -265,6 +262,13 @@ fn credentials() -> Result<CredentialStore> {
     match std::env::var_os("SQ_CREDENTIALS_FILE") {
         Some(path) => Ok(CredentialStore::File(PathBuf::from(path))),
         None => Ok(CredentialStore::Keyring),
+    }
+}
+
+pub(crate) fn token_for_server(server: &str) -> Result<Option<String>> {
+    match std::env::var("SQ_TOKEN") {
+        Ok(token) if !token.trim().is_empty() => Ok(Some(token)),
+        _ => credentials()?.get(server),
     }
 }
 

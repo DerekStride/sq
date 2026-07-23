@@ -104,8 +104,8 @@ pub fn root_after_help(styles: &Styles) -> StyledStr {
     HelpDoc::new()
         .section(
             HelpSection::new("Task file:")
-                .text("By default, sq discovers the nearest existing .sift/issues.jsonl within the current git worktree and otherwise falls back to <cwd>/.sift/issues.jsonl.")
-                .text("Override with -q, --queue <PATH> or SQ_QUEUE_PATH=<PATH>."),
+                .text("By default, sq uses the nearest .sift/remote.json, then falls back to local .sift/issues.jsonl discovery.")
+                .text("Force local storage with -q, --queue <PATH>, or select hosted storage with --remote <QUEUE_ID>."),
         )
         .section(
             HelpSection::new("Workflow:")

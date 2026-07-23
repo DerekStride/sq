@@ -2,12 +2,9 @@ use crate::cli::formatters;
 use crate::queue::Queue;
 use crate::ShowArgs;
 use anyhow::Result;
-use std::path::PathBuf;
 
 /// Execute the `sq show` command.
-pub fn execute(args: &ShowArgs, queue_path: PathBuf) -> Result<i32> {
-    let queue = Queue::new(queue_path);
-
+pub fn execute(args: &ShowArgs, queue: Queue) -> Result<i32> {
     let id = match &args.id {
         Some(id) => id.as_str(),
         None => {

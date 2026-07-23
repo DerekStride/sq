@@ -3,9 +3,10 @@ use rustix::fs::{flock, FlockOperation};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Seek, Write};
+use std::io::{BufRead, BufReader, Cursor, Read, Seek, Write};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Valid persisted status values for queue items.
 pub const VALID_STATUSES: &[&str] = &["pending", "in_progress", "closed"];
@@ -171,6 +172,12 @@ impl Source {
 
 pub struct Queue {
     pub path: PathBuf,
+    backend: QueueBackend,
+}
+
+enum QueueBackend {
+    Local,
+    Remote(Mutex<crate::remote::RemoteFileBackend>),
 }
 
 pub struct NewItem {
@@ -184,7 +191,19 @@ pub struct NewItem {
 
 impl Queue {
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            backend: QueueBackend::Local,
+        }
+    }
+
+    pub fn remote(config: crate::remote::RemoteConfig, conflict_dir: PathBuf) -> Result<Self> {
+        let label = PathBuf::from(format!("remote://{}/{}", config.server, config.queue_id));
+        let backend = crate::remote::RemoteFileBackend::connect(config, conflict_dir)?;
+        Ok(Self {
+            path: label,
+            backend: QueueBackend::Remote(Mutex::new(backend)),
+        })
     }
 
     /// Add a new item to the queue. Returns the created Item.
@@ -256,7 +275,7 @@ impl Queue {
 
     /// Get all items, skipping corrupt lines with warnings.
     pub fn all(&self) -> Vec<Item> {
-        if !self.path.exists() {
+        if matches!(self.backend, QueueBackend::Local) && !self.path.exists() {
             return Vec::new();
         }
         match self.with_shared_lock(|f| Ok(read_items(f, &self.path))) {
@@ -451,37 +470,59 @@ impl Queue {
 
     fn with_exclusive_lock<T, F>(&self, f: F) -> Result<T>
     where
-        F: FnOnce(&mut File) -> Result<T>,
+        F: FnOnce(&mut dyn QueueFile) -> Result<T>,
     {
-        self.ensure_directory()?;
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&self.path)
-            .with_context(|| format!("Failed to open queue file: {}", self.path.display()))?;
+        match &self.backend {
+            QueueBackend::Local => {
+                self.ensure_directory()?;
+                let mut file = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(&self.path)
+                    .with_context(|| {
+                        format!("Failed to open queue file: {}", self.path.display())
+                    })?;
 
-        flock(&file.as_fd(), FlockOperation::LockExclusive)
-            .with_context(|| "Failed to acquire exclusive lock")?;
-
-        let result = f(&mut file);
-
-        // Lock released when file is dropped
-        result
+                flock(&file.as_fd(), FlockOperation::LockExclusive)
+                    .with_context(|| "Failed to acquire exclusive lock")?;
+                f(&mut file)
+            }
+            QueueBackend::Remote(backend) => {
+                let mut backend = backend
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Remote queue lock was poisoned"))?;
+                let original = backend.contents().to_vec();
+                let mut cursor = Cursor::new(original);
+                let result = f(&mut cursor)?;
+                backend.replace(cursor.into_inner())?;
+                Ok(result)
+            }
+        }
     }
 
     fn with_shared_lock<T, F>(&self, f: F) -> Result<T>
     where
-        F: FnOnce(&mut File) -> Result<T>,
+        F: FnOnce(&mut dyn QueueFile) -> Result<T>,
     {
-        let mut file = File::open(&self.path)
-            .with_context(|| format!("Failed to open queue file: {}", self.path.display()))?;
-
-        flock(&file.as_fd(), FlockOperation::LockShared)
-            .with_context(|| "Failed to acquire shared lock")?;
-
-        f(&mut file)
+        match &self.backend {
+            QueueBackend::Local => {
+                let mut file = File::open(&self.path).with_context(|| {
+                    format!("Failed to open queue file: {}", self.path.display())
+                })?;
+                flock(&file.as_fd(), FlockOperation::LockShared)
+                    .with_context(|| "Failed to acquire shared lock")?;
+                f(&mut file)
+            }
+            QueueBackend::Remote(backend) => {
+                let backend = backend
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Remote queue lock was poisoned"))?;
+                let mut cursor = Cursor::new(backend.contents().to_vec());
+                f(&mut cursor)
+            }
+        }
     }
 }
 
@@ -493,8 +534,26 @@ fn open_ids_for_items(items: &[Item]) -> HashSet<String> {
         .collect()
 }
 
+trait QueueFile: Read + Write + Seek {
+    fn truncate(&mut self) -> std::io::Result<()>;
+}
+
+impl QueueFile for File {
+    fn truncate(&mut self) -> std::io::Result<()> {
+        self.set_len(0)
+    }
+}
+
+impl QueueFile for Cursor<Vec<u8>> {
+    fn truncate(&mut self) -> std::io::Result<()> {
+        self.get_mut().clear();
+        self.set_position(0);
+        Ok(())
+    }
+}
+
 /// Read items from an open file, skipping corrupt lines.
-fn read_items(file: &mut File, path: &Path) -> Vec<Item> {
+fn read_items(file: &mut dyn QueueFile, path: &Path) -> Vec<Item> {
     file.seek(std::io::SeekFrom::Start(0)).ok();
     let reader = BufReader::new(file);
     let mut items = Vec::new();
@@ -524,9 +583,9 @@ fn read_items(file: &mut File, path: &Path) -> Vec<Item> {
 }
 
 /// Truncate and rewrite all items to the file.
-fn rewrite_items(file: &mut File, items: &[Item]) -> Result<()> {
+fn rewrite_items(file: &mut dyn QueueFile, items: &[Item]) -> Result<()> {
     file.seek(std::io::SeekFrom::Start(0))?;
-    file.set_len(0)?;
+    file.truncate()?;
     for item in items {
         writeln!(file, "{}", item.to_json_string())?;
     }

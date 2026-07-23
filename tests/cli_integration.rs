@@ -2244,7 +2244,8 @@ fn test_main_help_documents_workflow_sections() {
     assert!(stdout.contains("collect"));
     assert!(stdout.contains("close    Mark a task as closed"));
     assert_contains_in_order(&stdout, &["Task file:", "Workflow:", "Command help:"]);
-    assert!(stdout.contains("By default, sq discovers the nearest existing .sift/issues.jsonl within the current git worktree and otherwise falls back to <cwd>/.sift/issues.jsonl"));
+    assert!(stdout.contains("By default, sq uses the nearest .sift/remote.json"));
+    assert!(stdout.contains("select hosted storage with --remote <QUEUE_ID>"));
     assert!(stdout.contains("sq list --ready"));
     assert!(stdout.contains("sq add --title <TITLE>"));
     assert!(stdout.contains("sq <command> --help"));
@@ -2653,6 +2654,147 @@ fn test_auth_login_device_flow() {
 }
 
 #[test]
+fn test_remote_create_configures_and_updates_hosted_queue() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    let server_thread = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let request = read_http_request(&mut stream);
+        assert!(request.starts_with("POST /api/v1/queues "));
+        write_http_response(
+            &mut stream,
+            201,
+            &[("Content-Type", "application/json")],
+            r#"{"id":"11111111-1111-4111-8111-111111111111","name":"Shared tasks","role":"owner"}"#,
+        );
+
+        let (mut stream, _) = listener.accept().unwrap();
+        let request = read_http_request(&mut stream);
+        assert!(request
+            .starts_with("GET /api/v1/queues/11111111-1111-4111-8111-111111111111/issues.jsonl "));
+        write_http_response(
+            &mut stream,
+            200,
+            &[("Content-Type", "application/x-ndjson"), ("ETag", "\"v1\"")],
+            "",
+        );
+
+        let (mut stream, _) = listener.accept().unwrap();
+        let request = read_http_request(&mut stream);
+        assert!(request
+            .starts_with("PUT /api/v1/queues/11111111-1111-4111-8111-111111111111/issues.jsonl "));
+        assert!(request.to_ascii_lowercase().contains("if-match: \"v1\""));
+        assert!(request.contains("remote task"));
+        write_http_response(&mut stream, 204, &[("ETag", "\"v2\"")], "");
+    });
+
+    let dir = TempDir::new().unwrap();
+    let credentials = dir.path().join("credentials.json");
+    fs::write(
+        &credentials,
+        serde_json::to_vec(&serde_json::json!({ &server: "sq_pat_test_secret" })).unwrap(),
+    )
+    .unwrap();
+
+    sq_cmd()
+        .current_dir(dir.path())
+        .env("SQ_CREDENTIALS_FILE", &credentials)
+        .args([
+            "remote",
+            "create",
+            "--name",
+            "Shared tasks",
+            "--server",
+            &server,
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "11111111-1111-4111-8111-111111111111",
+        ));
+
+    let config: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.path().join(".sift/remote.json")).unwrap()).unwrap();
+    assert_eq!(config["server"], server);
+
+    sq_cmd()
+        .current_dir(dir.path())
+        .env("SQ_CREDENTIALS_FILE", &credentials)
+        .args(["add", "--title", "remote task"])
+        .assert()
+        .success();
+
+    server_thread.join().unwrap();
+}
+
+#[test]
+fn test_remote_conflict_preserves_attempted_and_latest_files() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    let server_thread = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        read_http_request(&mut stream);
+        write_http_response(
+            &mut stream,
+            200,
+            &[("Content-Type", "application/x-ndjson"), ("ETag", "\"v1\"")],
+            "",
+        );
+
+        let (mut stream, _) = listener.accept().unwrap();
+        read_http_request(&mut stream);
+        write_http_response(
+            &mut stream,
+            412,
+            &[("Content-Type", "application/json"), ("ETag", "\"v2\"")],
+            r#"{"error":"queue_conflict"}"#,
+        );
+
+        let (mut stream, _) = listener.accept().unwrap();
+        read_http_request(&mut stream);
+        write_http_response(
+            &mut stream,
+            200,
+            &[("Content-Type", "application/x-ndjson"), ("ETag", "\"v2\"")],
+            "",
+        );
+    });
+
+    let dir = TempDir::new().unwrap();
+    fs::create_dir_all(dir.path().join(".sift")).unwrap();
+    fs::write(
+        dir.path().join(".sift/remote.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "server": server,
+            "queue_id": "11111111-1111-4111-8111-111111111111"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let credentials = dir.path().join("credentials.json");
+    fs::write(
+        &credentials,
+        serde_json::to_vec(&serde_json::json!({ &server: "sq_pat_test_secret" })).unwrap(),
+    )
+    .unwrap();
+
+    sq_cmd()
+        .current_dir(dir.path())
+        .env("SQ_CREDENTIALS_FILE", &credentials)
+        .args(["add", "--title", "conflicting task"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("Remote queue changed"));
+
+    let conflicts = fs::read_dir(dir.path().join(".sift/conflicts"))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(conflicts.len(), 2);
+    server_thread.join().unwrap();
+}
+
+#[test]
 fn test_auth_rejects_insecure_remote_server() {
     sq_cmd()
         .args([
@@ -2695,9 +2837,22 @@ fn read_http_request(stream: &mut TcpStream) -> String {
 }
 
 fn write_json_response(stream: &mut TcpStream, status: u16, body: &str) {
+    write_http_response(
+        stream,
+        status,
+        &[("Content-Type", "application/json")],
+        body,
+    );
+}
+
+fn write_http_response(stream: &mut TcpStream, status: u16, headers: &[(&str, &str)], body: &str) {
+    write!(stream, "HTTP/1.1 {status} Response\r\n").unwrap();
+    for (name, value) in headers {
+        write!(stream, "{name}: {value}\r\n").unwrap();
+    }
     write!(
         stream,
-        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
     .unwrap();

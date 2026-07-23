@@ -4,7 +4,6 @@ use crate::AddArgs;
 use anyhow::Result;
 use clap::builder::{StyledStr, Styles};
 use std::io::Read;
-use std::path::PathBuf;
 
 pub fn after_help(styles: &Styles) -> StyledStr {
     HelpDoc::new()
@@ -20,9 +19,7 @@ pub fn after_help(styles: &Styles) -> StyledStr {
 }
 
 /// Execute the `sq add` command.
-pub fn execute(args: &AddArgs, queue_path: PathBuf) -> Result<i32> {
-    let queue = Queue::new(queue_path);
-
+pub fn execute(args: &AddArgs, queue: Queue) -> Result<i32> {
     let mut sources: Vec<Source> = Vec::new();
 
     for path in &args.diff {

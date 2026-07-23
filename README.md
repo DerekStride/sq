@@ -52,10 +52,14 @@ claude plugin install sq
 > [!NOTE]
 > There's no queue! See the [FAQ](#faq) section to see the origin of the name.
 
-By default, `sq` discovers the nearest existing `.sift/issues.jsonl` within the current git worktree and otherwise falls back to `<cwd>/.sift/issues.jsonl`. Outside git repositories, it also falls back to `.sift/issues.jsonl` in the current directory. You can override it with:
+By default, `sq` first looks for the nearest `.sift/remote.json`. When present, task commands read and conditionally replace that hosted `issues.jsonl`. Otherwise, it discovers the nearest existing local `.sift/issues.jsonl` within the current git worktree and falls back to `<cwd>/.sift/issues.jsonl`.
 
-- `-q, --queue <PATH>`
-- `SQ_QUEUE_PATH=<PATH>`
+Override queue selection with:
+
+- `-q, --queue <PATH>` — force a local queue
+- `SQ_QUEUE_PATH=<PATH>` — override the local path
+- `--remote <QUEUE_ID>` or `SQ_REMOTE_QUEUE=<QUEUE_ID>` — select a hosted queue
+- `--remote-server <URL>` or `SQ_REMOTE_SERVER=<URL>` — override the hosted server
 
 ### Commands
 
@@ -68,6 +72,9 @@ By default, `sq` discovers the nearest existing `.sift/issues.jsonl` within the 
 - `sq rm <id>` — remove task
 - `sq auth login` — authenticate with the hosted sq service
 - `sq auth status` — show the authenticated hosted-service identity
+- `sq remote create --name <NAME>` — create and select a hosted queue
+- `sq remote list` — list accessible hosted queues
+- `sq remote use <QUEUE_ID>` — select an existing hosted queue
 - `sq prime` — output `sq` workflow context for AI agents
 
 Use `sq --help` for a full list of options.
@@ -135,6 +142,21 @@ sq auth status
 ```
 
 Use `--server <URL>` for a development or self-hosted server. HTTP is accepted only for localhost. `SQ_TOKEN` overrides the stored credential for automation. `SQ_CREDENTIALS_FILE` selects an explicit file-backed credential store for headless or test environments; protect that file because it contains the plaintext API token.
+
+### Hosted queues
+
+After authenticating, create a queue for the current project:
+
+```bash
+sq remote create --name "My project"
+sq remote share collaborator-github-login --role editor
+sq add --title "First shared task"
+sq list
+```
+
+`remote create` writes `.sift/remote.json`; task commands in that directory and its descendants then use the hosted queue automatically. Commit this file when collaborators should use the same queue. `sq remote list` shows queues available to the authenticated user, `sq remote use <QUEUE_ID>` selects an existing queue, and `sq remote share <GITHUB_LOGIN>` grants viewer or editor access. A collaborator must sign in once before they can be added.
+
+All queue parsing and mutations remain local. A mutating command downloads the complete `issues.jsonl`, computes the replacement locally, and uploads it with the original ETag. If another client writes first, the command fails without overwriting remote data and saves both versions under `.sift/conflicts/`.
 
 ## `sq collect --by-file`
 

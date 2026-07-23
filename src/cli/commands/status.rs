@@ -3,7 +3,6 @@ use crate::queue::{Queue, UpdateAttrs};
 use crate::StatusArgs;
 use anyhow::Result;
 use clap::builder::{StyledStr, Styles};
-use std::path::PathBuf;
 
 pub fn close_after_help(styles: &Styles) -> StyledStr {
     HelpDoc::new()
@@ -21,9 +20,7 @@ pub fn close_after_help(styles: &Styles) -> StyledStr {
         .render(styles)
 }
 
-pub fn execute(args: &StatusArgs, queue_path: PathBuf, status: &str) -> Result<i32> {
-    let queue = Queue::new(queue_path);
-
+pub fn execute(args: &StatusArgs, queue: Queue, status: &str) -> Result<i32> {
     let id = match &args.id {
         Some(id) => id.as_str(),
         None => {

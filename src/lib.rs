@@ -2,6 +2,7 @@ pub mod cli;
 pub mod collect;
 pub mod queue;
 pub mod queue_path;
+pub mod remote;
 
 use clap::{Arg, ArgAction, Args, Command, CommandFactory, Parser, Subcommand};
 use std::path::PathBuf;
@@ -23,6 +24,24 @@ pub struct Cli {
         display_order = 900
     )]
     pub queue: Option<PathBuf>,
+
+    /// Use a hosted queue by ID
+    #[arg(
+        long = "remote",
+        value_name = "QUEUE_ID",
+        global = true,
+        display_order = 901
+    )]
+    pub remote: Option<String>,
+
+    /// Hosted sq server URL
+    #[arg(
+        long = "remote-server",
+        value_name = "URL",
+        global = true,
+        display_order = 902
+    )]
+    pub remote_server: Option<String>,
 
     #[command(subcommand)]
     pub command: Commands,
@@ -94,6 +113,8 @@ pub enum Commands {
     Rm(RmArgs),
     /// Authenticate with an sq server
     Auth(AuthArgs),
+    /// Manage hosted queues
+    Remote(RemoteArgs),
     /// Output task workflow context for AI agents
     Prime(PrimeArgs),
 }
@@ -127,6 +148,71 @@ pub struct AuthLoginArgs {
 #[derive(Args)]
 pub struct AuthStatusArgs {
     /// sq server to inspect
+    #[arg(long, value_name = "URL")]
+    pub server: Option<String>,
+}
+
+#[derive(Args)]
+#[command(about = "Manage hosted queues")]
+pub struct RemoteArgs {
+    #[command(subcommand)]
+    pub command: RemoteCommands,
+}
+
+#[derive(Subcommand)]
+pub enum RemoteCommands {
+    /// Create a hosted queue and configure this directory to use it
+    Create(RemoteCreateArgs),
+    /// List hosted queues available to the current user
+    List(RemoteListArgs),
+    /// Configure this directory to use an existing hosted queue
+    Use(RemoteUseArgs),
+    /// Add a collaborator to the selected hosted queue
+    Share(RemoteShareArgs),
+}
+
+#[derive(Args)]
+pub struct RemoteCreateArgs {
+    /// Queue name
+    #[arg(long, value_name = "NAME")]
+    pub name: String,
+
+    /// sq server to use
+    #[arg(long, value_name = "URL")]
+    pub server: Option<String>,
+
+    /// Do not write .sift/remote.json
+    #[arg(long)]
+    pub no_use: bool,
+}
+
+#[derive(Args)]
+pub struct RemoteListArgs {
+    /// sq server to query
+    #[arg(long, value_name = "URL")]
+    pub server: Option<String>,
+}
+
+#[derive(Args)]
+pub struct RemoteUseArgs {
+    /// Hosted queue ID
+    pub queue_id: String,
+
+    /// sq server to use
+    #[arg(long, value_name = "URL")]
+    pub server: Option<String>,
+}
+
+#[derive(Args)]
+pub struct RemoteShareArgs {
+    /// Collaborator's GitHub login
+    pub login: String,
+
+    /// Access role (viewer|editor)
+    #[arg(long, default_value = "editor")]
+    pub role: String,
+
+    /// sq server to use
     #[arg(long, value_name = "URL")]
     pub server: Option<String>,
 }
