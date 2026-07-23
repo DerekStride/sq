@@ -19,6 +19,9 @@ rustix = { version = "0.38", features = ["fs"] }
 anyhow = "1.0"
 thiserror = "2.0"
 nanoid = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "form", "json", "rustls"] }
+keyring = "4.1"
+webbrowser = "1.2"
 
 [dev-dependencies]
 tempfile = "3.0"

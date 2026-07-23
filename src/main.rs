@@ -18,6 +18,7 @@ fn main() {
             sift_queue::cli::commands::status::execute(args, queue_path, "closed")
         }
         Commands::Rm(ref args) => sift_queue::cli::commands::rm::execute(args, queue_path),
+        Commands::Auth(ref args) => sift_queue::cli::commands::auth::execute(args),
         Commands::Prime(ref args) => sift_queue::cli::commands::prime::execute(args),
     };
 

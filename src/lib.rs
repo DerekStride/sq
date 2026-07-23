@@ -92,8 +92,43 @@ pub enum Commands {
     Close(StatusArgs),
     /// Remove a task
     Rm(RmArgs),
+    /// Authenticate with an sq server
+    Auth(AuthArgs),
     /// Output task workflow context for AI agents
     Prime(PrimeArgs),
+}
+
+#[derive(Args)]
+#[command(about = "Authenticate with an sq server")]
+pub struct AuthArgs {
+    #[command(subcommand)]
+    pub command: AuthCommands,
+}
+
+#[derive(Subcommand)]
+pub enum AuthCommands {
+    /// Authenticate through a browser
+    Login(AuthLoginArgs),
+    /// Show the current authenticated identity
+    Status(AuthStatusArgs),
+}
+
+#[derive(Args)]
+pub struct AuthLoginArgs {
+    /// sq server to authenticate with
+    #[arg(long, value_name = "URL")]
+    pub server: Option<String>,
+
+    /// Print the verification URL instead of opening a browser
+    #[arg(long)]
+    pub no_browser: bool,
+}
+
+#[derive(Args)]
+pub struct AuthStatusArgs {
+    /// sq server to inspect
+    #[arg(long, value_name = "URL")]
+    pub server: Option<String>,
 }
 
 #[derive(Args)]

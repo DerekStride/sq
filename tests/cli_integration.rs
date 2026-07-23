@@ -1,6 +1,9 @@
 use assert_cmd::Command;
 use predicates::prelude::*;
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::thread;
 use tempfile::TempDir;
 
 fn sq_cmd() -> Command {
@@ -2586,4 +2589,116 @@ fn test_json_output_includes_priority_when_present() {
 
     assert_eq!(json["id"], id);
     assert_eq!(json["priority"], 1);
+}
+
+// ── Auth Commands ───────────────────────────────────────────────────────────
+
+#[test]
+fn test_auth_login_device_flow() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    let verification_uri = format!("{server}/device");
+    let verification_uri_complete = format!("{verification_uri}?code=TEST-CODE");
+
+    let server_thread = thread::spawn(move || {
+        let requests = [
+            (
+                "/oauth/device/code",
+                format!(
+                    r#"{{"device_code":"device-secret","user_code":"TEST-CODE","verification_uri":"{verification_uri}","verification_uri_complete":"{verification_uri_complete}","expires_in":60,"interval":0}}"#,
+                ),
+            ),
+            (
+                "/oauth/token",
+                r#"{"access_token":"sq_pat_test_secret","token_type":"Bearer","scope":"queue:read queue:write"}"#.to_string(),
+            ),
+            (
+                "/api/v1/me",
+                r#"{"id":"user-1","login":"derekstride","display_name":"Derek","avatar_url":null}"#.to_string(),
+            ),
+        ];
+
+        for (expected_path, body) in requests {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_http_request(&mut stream);
+            assert!(
+                request.lines().next().unwrap().contains(expected_path),
+                "unexpected request: {request}"
+            );
+            write_json_response(&mut stream, 200, &body);
+        }
+    });
+
+    let dir = TempDir::new().unwrap();
+    let credentials = dir.path().join("credentials.json");
+    let output = sq_cmd()
+        .env("SQ_CREDENTIALS_FILE", &credentials)
+        .args(["auth", "login", "--server", &server, "--no-browser"])
+        .output()
+        .unwrap();
+
+    server_thread.join().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("TEST-CODE"));
+    assert!(stdout.contains("Authenticated as derekstride."));
+
+    let stored: serde_json::Value =
+        serde_json::from_slice(&fs::read(credentials).unwrap()).unwrap();
+    assert_eq!(stored[&server], "sq_pat_test_secret");
+}
+
+#[test]
+fn test_auth_rejects_insecure_remote_server() {
+    sq_cmd()
+        .args([
+            "auth",
+            "login",
+            "--server",
+            "http://sq.stride.host",
+            "--no-browser",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("must use HTTPS"));
+}
+
+fn read_http_request(stream: &mut TcpStream) -> String {
+    let mut bytes = Vec::new();
+    let mut buffer = [0_u8; 1024];
+    loop {
+        let count = stream.read(&mut buffer).unwrap();
+        if count == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&buffer[..count]);
+        if let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+            let headers = String::from_utf8_lossy(&bytes[..header_end + 4]);
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap_or(0);
+            if bytes.len() >= header_end + 4 + content_length {
+                break;
+            }
+        }
+    }
+    String::from_utf8(bytes).unwrap()
+}
+
+fn write_json_response(stream: &mut TcpStream, status: u16, body: &str) {
+    write!(
+        stream,
+        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
 }

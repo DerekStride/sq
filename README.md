@@ -66,6 +66,8 @@ By default, `sq` discovers the nearest existing `.sift/issues.jsonl` within the 
 - `sq edit <id>` — edit task fields/sources
 - `sq close <id>` — mark task as closed
 - `sq rm <id>` — remove task
+- `sq auth login` — authenticate with the hosted sq service
+- `sq auth status` — show the authenticated hosted-service identity
 - `sq prime` — output `sq` workflow context for AI agents
 
 Use `sq --help` for a full list of options.
@@ -116,7 +118,23 @@ sq edit abc --merge-metadata '{"pi_tasks":{"type":"bug"},"owner":"derek"}'
 
 # Mark task as closed
 sq close abc
+
+# Authenticate with the hosted sq service
+sq auth login
+sq auth status
 ```
+
+### Hosted-service authentication
+
+`sq auth login` starts a browser-based device authorization flow against `https://sq.stride.host`. The resulting API token is stored in the operating system keychain. Use `--no-browser` when authenticating over SSH or when the browser is on another device.
+
+```bash
+sq auth login
+sq auth login --no-browser
+sq auth status
+```
+
+Use `--server <URL>` for a development or self-hosted server. HTTP is accepted only for localhost. `SQ_TOKEN` overrides the stored credential for automation. `SQ_CREDENTIALS_FILE` selects an explicit file-backed credential store for headless or test environments; protect that file because it contains the plaintext API token.
 
 ## `sq collect --by-file`
 
