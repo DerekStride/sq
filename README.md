@@ -38,6 +38,12 @@ You can install this repo as a plugin source to get the `sq` skills.
 pi install https://github.com/DerekStride/sq
 ```
 
+### OMP
+
+```bash
+omp plugin install https://github.com/DerekStride/sq
+```
+
 ### Claude
 
 ```bash
