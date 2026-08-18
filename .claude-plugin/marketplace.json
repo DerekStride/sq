@@ -9,7 +9,7 @@
       "name": "sq",
       "source": "./",
       "description": "Queue CLI and queue-native task/review substrate.",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "repository": "https://github.com/DerekStride/sq",
       "license": "MIT",
       "keywords": ["queue", "task-tracking", "review", "sq"],

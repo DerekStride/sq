@@ -1,6 +1,6 @@
 {
   "name": "sq",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Agent skills for the sq task-list CLI",
   "keywords": ["pi-package"],
   "license": "MIT",
