@@ -2242,6 +2242,7 @@ fn test_main_help_documents_workflow_sections() {
     assert!(stdout.contains("close    Mark a task as closed"));
     assert_contains_in_order(&stdout, &["Task file:", "Workflow:", "Command help:"]);
     assert!(stdout.contains("By default, sq discovers the nearest existing .sift/issues.jsonl within the current git worktree and otherwise falls back to <cwd>/.sift/issues.jsonl"));
+    assert!(stdout.contains("-g, --global"));
     assert!(stdout.contains("sq list --ready"));
     assert!(stdout.contains("sq add --title <TITLE>"));
     assert!(stdout.contains("sq <command> --help"));
@@ -2415,6 +2416,9 @@ fn test_prime_output() {
         .stdout(predicate::str::contains(
             "By default, `sq` discovers the nearest existing `.sift/issues.jsonl` within the current git worktree and otherwise falls back to `<cwd>/.sift/issues.jsonl`.",
         ))
+        .stdout(predicate::str::contains(
+            "Use `-g, --global` for the user-global queue",
+        ))
         .stdout(predicate::str::contains("## Examples"))
         .stdout(predicate::str::contains("sq list --ready"))
         .stdout(predicate::str::contains("## Readiness and dependencies"))
@@ -2551,6 +2555,87 @@ fn test_default_queue_path() {
 
     let content = fs::read_to_string(qp).unwrap();
     assert!(content.contains("default path test"));
+}
+
+#[test]
+fn test_global_flag_uses_xdg_data_home_and_overrides_env_queue() {
+    let dir = TempDir::new().unwrap();
+    let cwd = dir.path().join("project");
+    let data_home = dir.path().join("data");
+    let global_queue = data_home.join("sq").join("issues.jsonl");
+    let env_queue = dir.path().join("env_queue.jsonl");
+    fs::create_dir_all(&cwd).unwrap();
+
+    let output = sq_cmd()
+        .current_dir(&cwd)
+        .env("SQ_QUEUE_PATH", &env_queue)
+        .env("XDG_DATA_HOME", &data_home)
+        .env("HOME", dir.path().join("home"))
+        .args(["add", "-g", "--text", "global path test"])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(global_queue.exists());
+    assert!(!env_queue.exists());
+    assert!(!cwd.join(".sift/issues.jsonl").exists());
+
+    sq_cmd()
+        .current_dir(&cwd)
+        .env("SQ_QUEUE_PATH", &env_queue)
+        .env("XDG_DATA_HOME", &data_home)
+        .env("HOME", dir.path().join("home"))
+        .args(["list", "--global", "--json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("global path test"));
+}
+
+#[test]
+fn test_global_flag_falls_back_to_home() {
+    let dir = TempDir::new().unwrap();
+    let home = dir.path().join("home");
+    let global_queue = home.join(".local/share/sq/issues.jsonl");
+
+    let output = sq_cmd()
+        .env_remove("SQ_QUEUE_PATH")
+        .env_remove("XDG_DATA_HOME")
+        .env("HOME", &home)
+        .args(["add", "--global", "--text", "home fallback test"])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(global_queue.exists());
+    assert!(fs::read_to_string(global_queue)
+        .unwrap()
+        .contains("home fallback test"));
+}
+
+#[test]
+fn test_global_flag_requires_a_resolvable_home() {
+    sq_cmd()
+        .env_remove("SQ_QUEUE_PATH")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("HOME")
+        .args(["add", "-g", "--text", "unresolvable global path"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "cannot resolve global queue path: XDG_DATA_HOME and HOME are unset",
+        ));
+}
+
+#[test]
+fn test_global_flag_conflicts_with_queue_path() {
+    let dir = TempDir::new().unwrap();
+    let qp = queue_path(&dir);
+
+    sq_cmd()
+        .args(["--queue", &qp, "add", "--global", "--text", "conflict"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("cannot be used with"));
 }
 
 // ── JSON Output ─────────────────────────────────────────────────────────────

@@ -20,9 +20,20 @@ pub struct Cli {
         long = "queue",
         value_name = "PATH",
         global = true,
+        conflicts_with = "global",
         display_order = 900
     )]
     pub queue: Option<PathBuf>,
+
+    /// Use the user-global task file
+    #[arg(
+        short = 'g',
+        long = "global",
+        global = true,
+        conflicts_with = "queue",
+        display_order = 901
+    )]
+    pub global: bool,
 
     #[command(subcommand)]
     pub command: Commands,

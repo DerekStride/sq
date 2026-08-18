@@ -105,6 +105,7 @@ pub fn root_after_help(styles: &Styles) -> StyledStr {
         .section(
             HelpSection::new("Task file:")
                 .text("By default, sq discovers the nearest existing .sift/issues.jsonl within the current git worktree and otherwise falls back to <cwd>/.sift/issues.jsonl.")
+                .text("Use -g, --global for the user-global queue.")
                 .text("Override with -q, --queue <PATH> or SQ_QUEUE_PATH=<PATH>."),
         )
         .section(

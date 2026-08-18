@@ -1,26 +1,52 @@
+use anyhow::{anyhow, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Resolve the queue file path from (in priority order):
 /// 1. CLI --queue flag
-/// 2. SQ_QUEUE_PATH environment variable
-/// 3. Implicit discovery via git worktree semantics
-/// 4. Fallback default path
-pub fn resolve_queue_path(cli_flag: Option<&PathBuf>) -> PathBuf {
+/// 2. CLI --global flag
+/// 3. SQ_QUEUE_PATH environment variable
+/// 4. Implicit discovery via git worktree semantics
+/// 5. Fallback default path
+pub fn resolve_queue_path(cli_flag: Option<&PathBuf>, use_global: bool) -> Result<PathBuf> {
+    if cli_flag.is_some() && use_global {
+        return Err(anyhow!("--global cannot be used with --queue"));
+    }
     if let Some(path) = cli_flag {
-        return path.clone();
+        return Ok(path.clone());
+    }
+    if use_global {
+        return global_queue_path();
     }
     if let Ok(env_path) = std::env::var("SQ_QUEUE_PATH") {
-        return PathBuf::from(env_path);
+        return Ok(PathBuf::from(env_path));
     }
 
     let cwd = match std::env::current_dir() {
         Ok(path) => path,
-        Err(_) => return PathBuf::from(".sift/issues.jsonl"),
+        Err(_) => return Ok(PathBuf::from(".sift/issues.jsonl")),
     };
 
     let git = git_context(&cwd);
-    resolve_implicit_queue_path(&cwd, git.as_ref())
+    Ok(resolve_implicit_queue_path(&cwd, git.as_ref()))
+}
+
+fn global_queue_path() -> Result<PathBuf> {
+    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(data_home).join("sq").join("issues.jsonl"));
+    }
+
+    let home = std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            anyhow!("cannot resolve global queue path: XDG_DATA_HOME and HOME are unset")
+        })?;
+
+    Ok(PathBuf::from(home)
+        .join(".local")
+        .join("share")
+        .join("sq")
+        .join("issues.jsonl"))
 }
 
 fn resolve_implicit_queue_path(cwd: &Path, git: Option<&GitContext>) -> PathBuf {

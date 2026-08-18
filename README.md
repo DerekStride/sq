@@ -58,7 +58,9 @@ claude plugin install sq
 > [!NOTE]
 > There's no queue! See the [FAQ](#faq) section to see the origin of the name.
 
-By default, `sq` discovers the nearest existing `.sift/issues.jsonl` within the current git worktree and otherwise falls back to `<cwd>/.sift/issues.jsonl`. Outside git repositories, it also falls back to `.sift/issues.jsonl` in the current directory. You can override it with:
+By default, `sq` discovers the nearest existing `.sift/issues.jsonl` within the current git worktree and otherwise falls back to `<cwd>/.sift/issues.jsonl`. Outside git repositories, it also falls back to `.sift/issues.jsonl` in the current directory.
+
+Use `-g, --global` to select the user-global queue at `$XDG_DATA_HOME/sq/issues.jsonl`, or `$HOME/.local/share/sq/issues.jsonl` when `XDG_DATA_HOME` is unset. `sq` creates the queue on the first write. To select another path, use:
 
 - `-q, --queue <PATH>`
 - `SQ_QUEUE_PATH=<PATH>`

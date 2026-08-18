@@ -16,7 +16,7 @@ pub fn generate(prelude_only: bool) -> String {
 
 Use `sq` to manage tasks in a JSONL file during agent workflows.
 
-By default, `sq` discovers the nearest existing `.sift/issues.jsonl` within the current git worktree and otherwise falls back to `<cwd>/.sift/issues.jsonl`. Override with `-q, --queue <PATH>` or `SQ_QUEUE_PATH=<PATH>`.
+By default, `sq` discovers the nearest existing `.sift/issues.jsonl` within the current git worktree and otherwise falls back to `<cwd>/.sift/issues.jsonl`. Use `-g, --global` for the user-global queue at `$XDG_DATA_HOME/sq/issues.jsonl`, or `$HOME/.local/share/sq/issues.jsonl` when `XDG_DATA_HOME` is unset. Override with `-q, --queue <PATH>` or `SQ_QUEUE_PATH=<PATH>`.
 
 ## Examples
 
