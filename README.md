@@ -24,9 +24,9 @@ cargo install sift-queue
 
 Using a package manager above is recommended so you can easily get updates, but if that is for some reason problematic you can also manually install as follows:
 
-1. Download the [latest version](https://github.com/DerekStride/sq/releases/latest) for your architecture.
-2. Copy the single `sq` file into your preferred directory (e.g. `~/.bin`)
-3. Make sure that directory is in your `$PATH`
+1. Download the archive matching your OS and CPU architecture from [GitHub Releases](https://github.com/DerekStride/sq/releases/latest). Linux builds are available for `aarch64-unknown-linux-gnu` (64-bit ARM) and `x86_64-unknown-linux-gnu` (64-bit Intel/AMD); macOS builds are available for Apple Silicon and Intel Macs.
+2. Extract the archive and copy the `sq` file into your preferred directory (e.g. `~/.bin`).
+3. Make sure that directory is in your `$PATH`.
 
 ## Install `sq` agent skills
 
