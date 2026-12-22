@@ -8,7 +8,9 @@ allowed-tools: Bash(sq:*)
 
 # sq
 
-`sq` manages tasks in a JSONL file.
+`sq` manages tasks in a JSONL file by default. Keep the selected backend consistent across commands. `--backend` overrides `SQ_BACKEND`. SQLite uses a separate database at the queue path plus `.sqlite3`.
+
+To start a ready task when workers compete, use `sq edit <id> --claim` and check that it succeeded before starting work.
 
 Run `sq prime` for usage, commands, and options.
 

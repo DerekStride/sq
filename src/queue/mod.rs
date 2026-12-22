@@ -1,3 +1,5 @@
+mod sqlite;
+mod store;
 use anyhow::{Context, Result};
 use rustix::fs::{flock, FlockOperation};
 use serde::{Deserialize, Serialize};
@@ -6,6 +8,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Seek, Write};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
+pub use store::Store;
 
 /// Valid persisted status values for queue items.
 pub const VALID_STATUSES: &[&str] = &["pending", "in_progress", "closed"];
@@ -217,36 +220,16 @@ impl Queue {
         }
 
         for item in &items {
-            self.validate_new_item(item)?;
+            Self::validate_new_item(item)?;
         }
 
         self.with_exclusive_lock(|f| {
             let existing = read_items(f, &self.path);
-            let mut existing_ids: HashSet<String> = existing.iter().map(|i| i.id.clone()).collect();
-            let now = now_iso8601();
-            let mut created = Vec::with_capacity(items.len());
-
+            let existing_ids: HashSet<String> = existing.iter().map(|i| i.id.clone()).collect();
+            let created = Self::create_items(items, existing_ids);
             f.seek(std::io::SeekFrom::End(0))?;
-            for new_item in items {
-                let id = generate_id(&existing_ids);
-                existing_ids.insert(id.clone());
-
-                let item = Item {
-                    id,
-                    title: new_item.title,
-                    description: new_item.description,
-                    status: "pending".to_string(),
-                    priority: new_item.priority,
-                    sources: new_item.sources,
-                    metadata: new_item.metadata,
-                    created_at: now.clone(),
-                    updated_at: now.clone(),
-                    blocked_by: new_item.blocked_by,
-                    errors: Vec::new(),
-                };
-
+            for item in &created {
                 writeln!(f, "{}", item.to_json_string())?;
-                created.push(item);
             }
             f.flush()?;
 
@@ -340,6 +323,15 @@ impl Queue {
 
     /// Update an item by ID. Returns the updated Item or None.
     pub fn update(&self, id: &str, attrs: UpdateAttrs) -> Result<Option<Item>> {
+        self.update_checked(id, attrs, None, false)
+    }
+    fn update_checked(
+        &self,
+        id: &str,
+        attrs: UpdateAttrs,
+        expected: Option<&Item>,
+        claim: bool,
+    ) -> Result<Option<Item>> {
         self.with_exclusive_lock(|f| {
             let mut items = read_items(f, &self.path);
             let index = items.iter().position(|item| item.id == id);
@@ -349,42 +341,15 @@ impl Queue {
             };
 
             let original = items[index].clone();
+            if claim && !original.ready(Some(&open_ids_for_items(&items))) {
+                anyhow::bail!("Item is not ready to claim");
+            }
+            if expected.is_some_and(|e| e != &original) {
+                anyhow::bail!("Item changed concurrently, retry edit");
+            }
             let item = &mut items[index];
 
-            if let Some(status) = &attrs.status {
-                if !VALID_STATUSES.contains(&status.as_str()) {
-                    anyhow::bail!(
-                        "Invalid status: {}. Valid: {}",
-                        status,
-                        VALID_STATUSES.join(", ")
-                    );
-                }
-                item.status = status.clone();
-            }
-            if let Some(title) = attrs.title {
-                item.title = Some(title);
-            }
-            if let Some(description) = attrs.description {
-                item.description = Some(description);
-            }
-            if let Some(priority) = attrs.priority {
-                if let Some(value) = priority {
-                    validate_priority(value)?;
-                }
-                item.priority = priority;
-            }
-            if let Some(metadata) = attrs.metadata {
-                item.metadata = metadata;
-            }
-            if let Some(blocked_by) = attrs.blocked_by {
-                validate_blocked_by(id, &blocked_by)?;
-                item.blocked_by = blocked_by;
-            }
-            if let Some(sources) = attrs.sources {
-                self.validate_source_types(&sources)?;
-                item.sources = sources;
-            }
-
+            Self::apply_update(item, attrs)?;
             if *item == original {
                 return Ok(Some(original));
             }
@@ -415,7 +380,70 @@ impl Queue {
 
     // ── Private helpers ─────────────────────────────────────────────────
 
-    fn validate_new_item(&self, item: &NewItem) -> Result<()> {
+    fn create_items(items: Vec<NewItem>, mut existing_ids: HashSet<String>) -> Vec<Item> {
+        let now = now_iso8601();
+        let mut created = Vec::with_capacity(items.len());
+
+        for new_item in items {
+            let id = generate_id(&existing_ids);
+            existing_ids.insert(id.clone());
+
+            let item = Item {
+                id,
+                title: new_item.title,
+                description: new_item.description,
+                status: "pending".to_string(),
+                priority: new_item.priority,
+                sources: new_item.sources,
+                metadata: new_item.metadata,
+                created_at: now.clone(),
+                updated_at: now.clone(),
+                blocked_by: new_item.blocked_by,
+                errors: Vec::new(),
+            };
+
+            created.push(item);
+        }
+        created
+    }
+    fn apply_update(item: &mut Item, attrs: UpdateAttrs) -> Result<()> {
+        if let Some(status) = &attrs.status {
+            if !VALID_STATUSES.contains(&status.as_str()) {
+                anyhow::bail!(
+                    "Invalid status: {}. Valid: {}",
+                    status,
+                    VALID_STATUSES.join(", ")
+                );
+            }
+            item.status = status.clone();
+        }
+        if let Some(title) = attrs.title {
+            item.title = Some(title);
+        }
+        if let Some(description) = attrs.description {
+            item.description = Some(description);
+        }
+        if let Some(priority) = attrs.priority {
+            if let Some(value) = priority {
+                validate_priority(value)?;
+            }
+            item.priority = priority;
+        }
+        if let Some(metadata) = attrs.metadata {
+            item.metadata = metadata;
+        }
+        if let Some(blocked_by) = attrs.blocked_by {
+            validate_blocked_by(&item.id, &blocked_by)?;
+            item.blocked_by = blocked_by;
+        }
+        if let Some(sources) = attrs.sources {
+            Self::validate_source_types(&sources)?;
+            item.sources = sources;
+        }
+
+        Ok(())
+    }
+    fn validate_new_item(item: &NewItem) -> Result<()> {
         if let Some(priority) = item.priority {
             validate_priority(priority)?;
         }
@@ -424,10 +452,10 @@ impl Queue {
             anyhow::bail!("Item requires at least one source, title, or description");
         }
 
-        self.validate_source_types(&item.sources)
+        Self::validate_source_types(&item.sources)
     }
 
-    fn validate_source_types(&self, sources: &[Source]) -> Result<()> {
+    fn validate_source_types(sources: &[Source]) -> Result<()> {
         for source in sources {
             if !VALID_SOURCE_TYPES.contains(&source.type_.as_str()) {
                 anyhow::bail!(
@@ -465,6 +493,14 @@ impl Queue {
         flock(&file.as_fd(), FlockOperation::LockExclusive)
             .with_context(|| "Failed to acquire exclusive lock")?;
 
+        // An explicit -q may accidentally point at a database.
+        if BufReader::new(&file)
+            .fill_buf()?
+            .starts_with(b"SQLite format 3\0")
+        {
+            anyhow::bail!("Refusing to write JSONL to a SQLite database");
+        }
+        file.rewind()?;
         let result = f(&mut file);
 
         // Lock released when file is dropped

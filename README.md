@@ -65,6 +65,25 @@ Use `-g, --global` to select the user-global queue at `$XDG_DATA_HOME/sq/issues.
 - `-q, --queue <PATH>`
 - `SQ_QUEUE_PATH=<PATH>`
 
+### Storage backends
+
+Select storage with `--backend filesystem|sqlite|http`, then `SQ_BACKEND` if the flag is absent. The default is `filesystem` (JSONL). There is no backend config file. HTTP exits with `HTTP backend not implemented` before queue discovery.
+
+Queue selection is independent. Use either `--queue` or `--global` to override `SQ_QUEUE_PATH`, which overrides discovery. In a linked worktree, discovery also checks the corresponding directory and its ancestors in the main worktree before falling back to the current directory.
+
+SQLite appends `.sqlite3` to the resolved path, including explicit paths. For example, `-q work.jsonl` uses `work.jsonl.sqlite3`, and the local default is `.sift/issues.jsonl.sqlite3`. SQLite discovery recognizes either sibling as a queue location. Filesystem discovery only checks JSONL. Each database is an independent queue, created on first write. Switching backends never imports or synchronizes tasks.
+
+```sh
+export SQ_BACKEND=sqlite
+id=$(sq add --title 'Try a local task')
+sq list --ready
+sq edit "$id" --claim
+sq close "$id"
+sq --backend filesystem list
+```
+
+On either backend, `edit --claim` changes a ready task to `in_progress` under the write lock. Only one competing claim succeeds. It can include metadata edits, but cannot change dependencies or set another status. SQ has no owner field or lease. Ordinary `--set-status` edits and `close` remain available without an owner check. If another writer changes the task while an edit is being prepared, refresh it before retrying.
+
 ### Commands
 
 - `sq add` — create a single task
