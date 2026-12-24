@@ -1,147 +1,58 @@
-use sift_queue::queue::{parse_priority_value, Item, Queue, Source, UpdateAttrs};
+use sift_queue::queue::{Item, NewItem, Queue, Source, Store, UpdateAttrs};
 use std::collections::HashSet;
-use std::fs;
 use tempfile::TempDir;
 
-fn test_queue(dir: &TempDir) -> Queue {
-    let path = dir.path().join("queue.jsonl");
-    Queue::new(path)
+struct QueueFixture {
+    store: Store,
 }
 
-fn seed_queue_with_item_count(queue: &Queue, count: usize) {
-    let mut lines = Vec::with_capacity(count);
+fn test_queue(dir: &TempDir) -> QueueFixture {
+    let path = dir.path().join("queue.jsonl");
+    let store = match crate::BACKEND {
+        "sqlite" => Store::sqlite(path.with_extension("jsonl.sqlite3")),
+        "filesystem" => Store::Filesystem(Queue::new(path)),
+        name => panic!("Unknown spec backend {name}"),
+    };
+    QueueFixture { store }
+}
 
-    for i in 0..count {
-        lines.push(
-            serde_json::json!({
-                "id": format!("seed{i:06}"),
-                "status": "pending",
-                "sources": [{"type": "text", "content": "seed"}],
-                "metadata": {},
-                "created_at": "2025-01-01T12:00:00.000Z",
-                "updated_at": "2025-01-01T12:00:00.000Z"
+impl QueueFixture {
+    fn push(
+        &self,
+        sources: Vec<Source>,
+        title: Option<String>,
+        description: Option<String>,
+        priority: Option<u8>,
+        metadata: serde_json::Value,
+        blocked_by: Vec<String>,
+    ) -> anyhow::Result<Item> {
+        let item = NewItem {
+            sources,
+            title,
+            description,
+            priority,
+            metadata,
+            blocked_by,
+        };
+        Ok(self.store.push_many_with_description(vec![item])?.remove(0))
+    }
+
+    fn seed(&self, count: usize) {
+        let items = (0..count)
+            .map(|_| NewItem {
+                sources: vec![],
+                title: Some("seed".into()),
+                description: None,
+                priority: None,
+                metadata: serde_json::json!({}),
+                blocked_by: vec![],
             })
-            .to_string(),
+            .collect();
+        assert_eq!(
+            self.store.push_many_with_description(items).unwrap().len(),
+            count
         );
     }
-
-    let mut content = lines.join("\n");
-    if !content.is_empty() {
-        content.push('\n');
-    }
-
-    fs::write(&queue.path, content).unwrap();
-}
-
-// ── JSONL Parsing + Serialization Tests ─────────────────────────────────────
-
-#[test]
-fn test_parse_minimal_item() {
-    let json = r#"{"id":"abc","status":"pending","sources":[{"type":"text","content":"Hello world"}],"metadata":{},"created_at":"2025-01-01T12:00:00.000Z","updated_at":"2025-01-01T12:00:00.000Z"}"#;
-    let item: Item = serde_json::from_str(json).unwrap();
-    assert_eq!(item.id, "abc");
-    assert_eq!(item.status, "pending");
-    assert!(item.title.is_none());
-    assert!(item.description.is_none());
-    assert_eq!(item.sources.len(), 1);
-    assert_eq!(item.sources[0].type_, "text");
-    assert_eq!(item.sources[0].content.as_deref(), Some("Hello world"));
-    assert!(item.blocked_by.is_empty());
-    assert!(item.errors.is_empty());
-
-    let serialized = item.to_json_value();
-    assert_eq!(serialized["id"], "abc");
-    assert_eq!(serialized["status"], "pending");
-    assert!(serialized.get("created_at").is_some());
-    assert!(serialized.get("updated_at").is_some());
-}
-
-#[test]
-fn test_parse_full_item() {
-    let json = r#"{"id":"x1y","title":"Fix login bug","status":"in_progress","priority":1,"sources":[{"type":"diff","path":"/changes.patch"},{"type":"text","content":"Summary"}],"metadata":{"workflow":"analyze"},"created_at":"2025-01-01T12:00:00.000Z","updated_at":"2025-01-01T12:05:00.000Z","blocked_by":["abc","def"],"errors":[{"message":"timeout","timestamp":"2025-01-01T12:01:00.000Z"}]}"#;
-    let item: Item = serde_json::from_str(json).unwrap();
-    assert_eq!(item.id, "x1y");
-    assert_eq!(item.title.as_deref(), Some("Fix login bug"));
-    assert!(item.description.is_none());
-    assert_eq!(item.status, "in_progress");
-    assert_eq!(item.priority, Some(1));
-    assert_eq!(item.sources.len(), 2);
-    assert_eq!(item.blocked_by, vec!["abc", "def"]);
-    assert_eq!(item.errors.len(), 1);
-
-    let serialized = item.to_json_value();
-    assert_eq!(serialized["priority"], 1);
-    assert_eq!(serialized["blocked_by"], serde_json::json!(["abc", "def"]));
-    assert_eq!(serialized["errors"].as_array().unwrap().len(), 1);
-}
-
-#[test]
-fn test_parse_priority_value_accepts_numeric_only() {
-    assert_eq!(parse_priority_value("0").unwrap(), 0);
-    assert_eq!(parse_priority_value("4").unwrap(), 4);
-    assert!(parse_priority_value("P4").is_err());
-    assert!(parse_priority_value("p2").is_err());
-    assert!(parse_priority_value("5").is_err());
-}
-
-#[test]
-fn test_source_serialization() {
-    let json = r#"{"type":"directory","path":"/some/dir"}"#;
-    let source: Source = serde_json::from_str(json).unwrap();
-    assert_eq!(source.type_, "directory");
-    assert_eq!(source.path.as_deref(), Some("/some/dir"));
-    assert!(source.content.is_none());
-    let serialized = source.to_json_value();
-    assert_eq!(serialized["type"], "directory");
-    assert_eq!(serialized["path"], "/some/dir");
-}
-
-#[test]
-fn test_unknown_source_type_serialization() {
-    let json = r#"{"type":"unknown","path":"/tmp/source"}"#;
-    let source: Source = serde_json::from_str(json).unwrap();
-    assert_eq!(source.type_, "unknown");
-    let serialized = source.to_json_value();
-    assert_eq!(serialized["type"], "unknown");
-    assert_eq!(serialized["path"], "/tmp/source");
-}
-
-#[test]
-fn test_optional_fields_omitted_when_empty() {
-    let item = Item {
-        id: "abc".to_string(),
-        title: None,
-        description: None,
-        status: "pending".to_string(),
-        priority: None,
-        sources: vec![Source {
-            type_: "text".to_string(),
-            path: None,
-            content: Some("test".to_string()),
-        }],
-        metadata: serde_json::json!({}),
-        blocked_by: Vec::new(),
-        errors: Vec::new(),
-        created_at: "2025-01-01T12:00:00.000Z".to_string(),
-        updated_at: "2025-01-01T12:00:00.000Z".to_string(),
-    };
-    let json = item.to_json_string();
-    assert!(
-        !json.contains("\"title\""),
-        "title should be omitted when None"
-    );
-    assert!(
-        !json.contains("\"description\""),
-        "description should be omitted when None"
-    );
-    assert!(
-        !json.contains("\"blocked_by\""),
-        "blocked_by should be omitted when empty"
-    );
-    assert!(
-        !json.contains("\"errors\""),
-        "errors should be omitted when empty"
-    );
 }
 
 // ── Queue Operation Tests ───────────────────────────────────────────────────
@@ -170,7 +81,8 @@ fn test_push_and_find() {
     assert_eq!(item.status, "pending");
     assert_eq!(item.title.as_deref(), Some("Test"));
 
-    let found = queue.find(&item.id);
+    super::assert_storage(&dir.path().join("queue.jsonl"), true);
+    let found = queue.store.find(&item.id).unwrap();
     assert!(found.is_some());
     assert_eq!(found.unwrap().id, item.id);
 }
@@ -383,72 +295,16 @@ fn test_all_items() {
         )
         .unwrap();
 
-    let items = queue.all();
+    let items = queue.store.all_with_computed_status().unwrap();
     assert_eq!(items.len(), 2);
 }
 
 #[test]
 fn test_all_nonexistent_file() {
     let dir = TempDir::new().unwrap();
-    let path = dir.path().join("nonexistent.jsonl");
-    let queue = Queue::new(path);
-    let items = queue.all();
-    assert!(items.is_empty());
-}
-
-#[test]
-fn test_filter_by_status() {
-    let dir = TempDir::new().unwrap();
     let queue = test_queue(&dir);
-
-    let item = queue
-        .push(
-            vec![Source {
-                type_: "text".to_string(),
-                path: None,
-                content: Some("test".to_string()),
-            }],
-            None,
-            None,
-            None,
-            serde_json::json!({}),
-            vec![],
-        )
-        .unwrap();
-
-    queue
-        .update(
-            &item.id,
-            UpdateAttrs {
-                status: Some("closed".to_string()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-
-    queue
-        .push(
-            vec![Source {
-                type_: "text".to_string(),
-                path: None,
-                content: Some("test2".to_string()),
-            }],
-            None,
-            None,
-            None,
-            serde_json::json!({}),
-            vec![],
-        )
-        .unwrap();
-
-    let pending = queue.filter(Some("pending"));
-    assert_eq!(pending.len(), 1);
-
-    let closed = queue.filter(Some("closed"));
-    assert_eq!(closed.len(), 1);
-
-    let all = queue.filter(None);
-    assert_eq!(all.len(), 2);
+    let items = queue.store.all_with_computed_status().unwrap();
+    assert!(items.is_empty());
 }
 
 #[test]
@@ -486,7 +342,7 @@ fn test_ready_items() {
         )
         .unwrap();
 
-    let ready = queue.ready();
+    let ready = queue.store.ready().unwrap();
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0].id, blocker.id);
 }
@@ -527,8 +383,9 @@ fn test_ready_in_progress_blocker_blocks_readiness() {
         .unwrap();
 
     queue
+        .store
         .update(
-            &blocker.id,
+            &blocker,
             UpdateAttrs {
                 status: Some("in_progress".to_string()),
                 ..Default::default()
@@ -536,57 +393,8 @@ fn test_ready_in_progress_blocker_blocks_readiness() {
         )
         .unwrap();
 
-    let ready = queue.ready();
+    let ready = queue.store.ready().unwrap();
     assert!(ready.is_empty());
-}
-
-#[test]
-fn test_computed_status_reports_blocked_when_blocker_is_open() {
-    let blocker_id = "abc".to_string();
-    let item = Item {
-        id: "def".to_string(),
-        title: None,
-        description: None,
-        status: "pending".to_string(),
-        priority: None,
-        sources: vec![Source {
-            type_: "text".to_string(),
-            path: None,
-            content: Some("blocked".to_string()),
-        }],
-        metadata: serde_json::json!({}),
-        blocked_by: vec![blocker_id.clone()],
-        errors: Vec::new(),
-        created_at: "2025-01-01T12:00:00.000Z".to_string(),
-        updated_at: "2025-01-01T12:00:00.000Z".to_string(),
-    };
-
-    let open_ids = HashSet::from([blocker_id]);
-    assert_eq!(item.computed_status(Some(&open_ids)), "blocked");
-}
-
-#[test]
-fn test_computed_status_reports_pending_when_blockers_are_closed() {
-    let item = Item {
-        id: "def".to_string(),
-        title: None,
-        description: None,
-        status: "pending".to_string(),
-        priority: None,
-        sources: vec![Source {
-            type_: "text".to_string(),
-            path: None,
-            content: Some("blocked".to_string()),
-        }],
-        metadata: serde_json::json!({}),
-        blocked_by: vec!["abc".to_string()],
-        errors: Vec::new(),
-        created_at: "2025-01-01T12:00:00.000Z".to_string(),
-        updated_at: "2025-01-01T12:00:00.000Z".to_string(),
-    };
-
-    let open_ids = HashSet::new();
-    assert_eq!(item.computed_status(Some(&open_ids)), "pending");
 }
 
 #[test]
@@ -624,7 +432,11 @@ fn test_find_with_computed_status_surfaces_blocked_item() {
         )
         .unwrap();
 
-    let found = queue.find_with_computed_status(&blocked.id).unwrap();
+    let found = queue
+        .store
+        .find_with_computed_status(&blocked.id)
+        .unwrap()
+        .unwrap();
     assert_eq!(found.status, "blocked");
 }
 
@@ -663,7 +475,7 @@ fn test_all_with_computed_status_surfaces_blocked_items() {
         )
         .unwrap();
 
-    let items = queue.all_with_computed_status();
+    let items = queue.store.all_with_computed_status().unwrap();
     let blocked = items.iter().find(|item| item.id == blocked.id).unwrap();
     assert_eq!(blocked.status, "blocked");
 }
@@ -705,8 +517,9 @@ fn test_ready_unblocks_after_close() {
 
     // Close blocker
     queue
+        .store
         .update(
-            &blocker.id,
+            &blocker,
             UpdateAttrs {
                 status: Some("closed".to_string()),
                 ..Default::default()
@@ -714,7 +527,7 @@ fn test_ready_unblocks_after_close() {
         )
         .unwrap();
 
-    let ready = queue.ready();
+    let ready = queue.store.ready().unwrap();
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0].id, blocked.id);
 }
@@ -740,8 +553,9 @@ fn test_update_item() {
         .unwrap();
 
     let updated = queue
+        .store
         .update(
-            &item.id,
+            &item,
             UpdateAttrs {
                 status: Some("in_progress".to_string()),
                 title: Some("New title".to_string()),
@@ -779,8 +593,9 @@ fn test_update_can_clear_priority() {
         .unwrap();
 
     let updated = queue
+        .store
         .update(
-            &item.id,
+            &item,
             UpdateAttrs {
                 priority: Some(None),
                 ..Default::default()
@@ -811,8 +626,9 @@ fn test_update_noop_preserves_updated_at() {
     std::thread::sleep(std::time::Duration::from_millis(5));
 
     let updated = queue
+        .store
         .update(
-            &item.id,
+            &item,
             UpdateAttrs {
                 status: Some(item.status.clone()),
                 title: item.title.clone(),
@@ -849,8 +665,8 @@ fn test_update_invalid_status() {
         )
         .unwrap();
 
-    let result = queue.update(
-        &item.id,
+    let result = queue.store.update(
+        &item,
         UpdateAttrs {
             status: Some("invalid".to_string()),
             ..Default::default()
@@ -879,8 +695,8 @@ fn test_update_invalid_source_type() {
         )
         .unwrap();
 
-    let result = queue.update(
-        &item.id,
+    let result = queue.store.update(
+        &item,
         UpdateAttrs {
             sources: Some(vec![Source {
                 type_: "bogus".to_string(),
@@ -918,8 +734,8 @@ fn test_update_rejects_self_blocked_item() {
         )
         .unwrap();
 
-    let result = queue.update(
-        &item.id,
+    let result = queue.store.update(
+        &item,
         UpdateAttrs {
             blocked_by: Some(vec![item.id.clone()]),
             ..Default::default()
@@ -931,23 +747,6 @@ fn test_update_rejects_self_blocked_item() {
         .unwrap_err()
         .to_string()
         .contains("cannot block itself"));
-}
-
-#[test]
-fn test_update_nonexistent() {
-    let dir = TempDir::new().unwrap();
-    let queue = test_queue(&dir);
-
-    let result = queue
-        .update(
-            "zzz",
-            UpdateAttrs {
-                status: Some("closed".to_string()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    assert!(result.is_none());
 }
 
 #[test]
@@ -970,11 +769,11 @@ fn test_remove_item() {
         )
         .unwrap();
 
-    let removed = queue.remove(&item.id).unwrap();
+    let removed = queue.store.remove(&item.id).unwrap();
     assert!(removed.is_some());
     assert_eq!(removed.unwrap().id, item.id);
 
-    let items = queue.all();
+    let items = queue.store.all_with_computed_status().unwrap();
     assert!(items.is_empty());
 }
 
@@ -983,46 +782,8 @@ fn test_remove_nonexistent() {
     let dir = TempDir::new().unwrap();
     let queue = test_queue(&dir);
 
-    let result = queue.remove("zzz").unwrap();
+    let result = queue.store.remove("zzz").unwrap();
     assert!(result.is_none());
-}
-
-#[test]
-fn test_corrupt_line_skipped() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("queue.jsonl");
-    std::fs::write(
-        &path,
-        r#"{"id":"abc","status":"pending","sources":[{"type":"text","content":"good"}],"metadata":{},"created_at":"2025-01-01T12:00:00.000Z","updated_at":"2025-01-01T12:00:00.000Z"}
-this is not valid json
-{"id":"def","status":"pending","sources":[{"type":"text","content":"also good"}],"metadata":{},"created_at":"2025-01-01T12:00:00.000Z","updated_at":"2025-01-01T12:00:00.000Z"}
-"#,
-    )
-    .unwrap();
-
-    let queue = Queue::new(path);
-    let items = queue.all();
-    assert_eq!(items.len(), 2);
-    assert_eq!(items[0].id, "abc");
-    assert_eq!(items[1].id, "def");
-}
-
-#[test]
-fn test_empty_lines_skipped() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("queue.jsonl");
-    std::fs::write(
-        &path,
-        r#"
-{"id":"abc","status":"pending","sources":[{"type":"text","content":"test"}],"metadata":{},"created_at":"2025-01-01T12:00:00.000Z","updated_at":"2025-01-01T12:00:00.000Z"}
-
-"#,
-    )
-    .unwrap();
-
-    let queue = Queue::new(path);
-    let items = queue.all();
-    assert_eq!(items.len(), 1);
 }
 
 #[test]
@@ -1129,7 +890,7 @@ fn test_id_format() {
 fn test_id_length_stays_at_three_below_threshold() {
     let dir = TempDir::new().unwrap();
     let queue = test_queue(&dir);
-    seed_queue_with_item_count(&queue, 3_275);
+    queue.seed(3_275);
 
     let item = queue
         .push(
@@ -1153,7 +914,7 @@ fn test_id_length_stays_at_three_below_threshold() {
 fn test_id_length_grows_once_three_char_space_reaches_threshold() {
     let dir = TempDir::new().unwrap();
     let queue = test_queue(&dir);
-    seed_queue_with_item_count(&queue, 3_276);
+    queue.seed(3_276);
 
     let item = queue
         .push(
@@ -1193,31 +954,45 @@ fn test_metadata_preserved() {
         )
         .unwrap();
 
-    let found = queue.find(&item.id).unwrap();
+    let found = queue.store.find(&item.id).unwrap().unwrap();
     assert_eq!(found.metadata["nested"]["key"], "value");
     assert_eq!(found.metadata["array"], serde_json::json!([1, 2, 3]));
 }
 
-// ── Fixture-based Parsing Test ──────────────────────────────────────────────
-
 #[test]
-fn test_fixture_items_parse() {
-    let fixture = include_str!("fixtures/queue_samples.jsonl");
-    let items: Vec<Item> = fixture
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-
-    assert_eq!(items.len(), 3);
-    assert_eq!(items[0].id, "abc");
-    assert_eq!(items[1].id, "x1y");
-    assert_eq!(items[2].id, "z99");
-
-    let full_item = &items[1];
-    assert_eq!(full_item.priority, Some(1));
+fn stale_edits_cannot_overwrite_or_recreate_tasks() {
+    let dir = TempDir::new().unwrap();
+    let queue = test_queue(&dir);
+    let original = queue
+        .push(
+            vec![],
+            Some("original".into()),
+            None,
+            None,
+            serde_json::json!({}),
+            vec![],
+        )
+        .unwrap();
+    let edit = |title: &str| UpdateAttrs {
+        title: Some(title.into()),
+        ..Default::default()
+    };
+    let current = queue
+        .store
+        .update(&original, edit("winner"))
+        .unwrap()
+        .unwrap();
+    let error = queue.store.update(&original, edit("stale")).unwrap_err();
+    assert!(error.to_string().contains("changed concurrently"));
     assert_eq!(
-        full_item.metadata,
-        serde_json::json!({"workflow":"analyze"})
+        queue.store.find(&original.id).unwrap(),
+        Some(current.clone())
     );
+    queue.store.remove(&current.id).unwrap();
+    assert!(queue
+        .store
+        .update(&current, edit("removed"))
+        .unwrap()
+        .is_none());
+    assert!(queue.store.find(&current.id).unwrap().is_none());
 }

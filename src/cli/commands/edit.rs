@@ -1,9 +1,8 @@
 use crate::cli::help::{HelpDoc, HelpSection};
-use crate::queue::{parse_priority_value, Queue, Source, UpdateAttrs, VALID_STATUSES};
+use crate::queue::{parse_priority_value, Source, Store, UpdateAttrs, VALID_STATUSES};
 use crate::EditArgs;
 use anyhow::Result;
 use clap::builder::{StyledStr, Styles};
-use std::path::PathBuf;
 
 pub fn after_help(styles: &Styles) -> StyledStr {
     HelpDoc::new()
@@ -21,9 +20,7 @@ pub fn after_help(styles: &Styles) -> StyledStr {
 }
 
 /// Execute the `sq edit` command.
-pub fn execute(args: &EditArgs, queue_path: PathBuf) -> Result<i32> {
-    let queue = Queue::new(queue_path);
-
+pub fn execute(args: &EditArgs, queue: Store) -> Result<i32> {
     let id = match &args.id {
         Some(ref id) => id.as_str(),
         None => {
@@ -32,7 +29,7 @@ pub fn execute(args: &EditArgs, queue_path: PathBuf) -> Result<i32> {
         }
     };
 
-    let item = match queue.find(id) {
+    let item = match queue.find(id)? {
         Some(item) => item,
         None => {
             eprintln!("Error: Item not found: {}", id);
@@ -41,7 +38,7 @@ pub fn execute(args: &EditArgs, queue_path: PathBuf) -> Result<i32> {
     };
 
     let mut attrs = UpdateAttrs::default();
-    let mut has_changes = false;
+    let mut has_changes = args.claim;
 
     if args.set_metadata.is_some() && args.merge_metadata.is_some() {
         eprintln!("Error: --set-metadata and --merge-metadata are mutually exclusive");
@@ -210,10 +207,15 @@ pub fn execute(args: &EditArgs, queue_path: PathBuf) -> Result<i32> {
         return Ok(1);
     }
 
-    match queue.update(id, attrs)? {
+    let result = if args.claim {
+        queue.claim(&item, attrs)?
+    } else {
+        queue.update(&item, attrs)?
+    };
+    match result {
         Some(updated) => {
             if args.json {
-                let updated = queue.item_with_computed_status(updated);
+                let updated = queue.item_with_computed_status(updated)?;
                 let json = serde_json::to_string_pretty(&updated.to_json_value())?;
                 println!("{}", json);
             } else {
