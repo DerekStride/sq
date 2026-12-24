@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod collect;
+mod config;
 pub mod queue;
 pub mod queue_path;
 
@@ -17,6 +18,10 @@ pub struct Cli {
     /// Storage backend (overrides SQ_BACKEND, default filesystem)
     #[arg(long, global = true, value_enum)]
     pub backend: Option<Backend>,
+
+    /// Exact SQLite database file (overrides SQ_SQLITE_PATH and config)
+    #[arg(long, global = true, value_name = "PATH")]
+    pub sqlite_path: Option<PathBuf>,
 
     /// Path to task file
     #[arg(
@@ -341,7 +346,8 @@ pub struct RmArgs {
     pub json: bool,
 }
 
-#[derive(Clone, Copy, clap::ValueEnum)]
+#[derive(Clone, Copy, clap::ValueEnum, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Backend {
     Filesystem,
     Sqlite,

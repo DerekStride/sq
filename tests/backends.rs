@@ -61,7 +61,7 @@ fn failed_edge_write_rolls_back_task_edit() {
         &["add", "--title", "before", "--blocked-by", "old"],
     );
     let db = rusqlite::Connection::open(tmp.path().join("local.sqlite3")).unwrap();
-    db.execute_batch("CREATE TRIGGER reject_edge BEFORE INSERT ON dependencies BEGIN SELECT RAISE(ABORT,'reject'); END;").unwrap();
+    db.execute_batch("CREATE TRIGGER reject_edge BEFORE INSERT ON sq_dependencies BEGIN SELECT RAISE(ABORT,'reject'); END;").unwrap();
     let out = command()
         .args([
             "edit",
@@ -114,3 +114,6 @@ fn unconfigured_cli_writes_jsonl() {
     assert_eq!(item.id, id);
     assert!(!dir.path().join(".sift/issues.jsonl.sqlite3").exists());
 }
+
+#[path = "backends/shared.rs"]
+mod shared;

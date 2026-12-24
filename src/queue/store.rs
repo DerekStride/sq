@@ -10,26 +10,51 @@ pub enum Store {
 
 impl Store {
     pub fn resolve(cli: &Cli) -> Result<Self> {
+        let config = crate::config::Config::load()?;
         let backend = match cli.backend {
             Some(b) => b,
             None => match std::env::var("SQ_BACKEND") {
                 Ok(s) => Backend::from_str(&s, false).map_err(|_| {
                     anyhow::anyhow!("Invalid SQ_BACKEND: expected filesystem, sqlite or http")
                 })?,
-                Err(std::env::VarError::NotPresent) => Backend::Filesystem,
+                Err(std::env::VarError::NotPresent) => {
+                    config.backend.unwrap_or(Backend::Filesystem)
+                }
                 Err(e) => return Err(e.into()),
             },
         };
         if matches!(backend, Backend::Http) {
             anyhow::bail!("HTTP backend not implemented");
         }
-        let sqlite = matches!(backend, Backend::Sqlite);
-        let path = crate::queue_path::resolve_path(cli.queue.as_ref(), cli.global, sqlite)?;
-        Ok(if sqlite {
-            Self::Sqlite(Sqlite(path))
-        } else {
-            Self::Filesystem(Queue::new(path))
-        })
+        if matches!(backend, Backend::Filesystem) {
+            let path = crate::queue_path::resolve_queue_path(cli.queue.as_ref(), cli.global)?;
+            return Ok(Self::Filesystem(Queue::new(path)));
+        }
+        let explicit = cli
+            .sqlite_path
+            .clone()
+            .or_else(|| std::env::var_os("SQ_SQLITE_PATH").map(Into::into))
+            .or(config.sqlite.path);
+        let path = match explicit {
+            Some(path) => {
+                anyhow::ensure!(
+                    !path.as_os_str().is_empty(),
+                    "SQLite path must not be empty"
+                );
+                if path.is_absolute() {
+                    path
+                } else {
+                    std::env::current_dir()?.join(path)
+                }
+            }
+            None => crate::queue_path::resolve_path(cli.queue.as_ref(), cli.global, true)?,
+        };
+        Ok(Self::sqlite(path))
+    }
+
+    /// Select an exact database file without consulting CLI configuration.
+    pub fn sqlite(path: std::path::PathBuf) -> Self {
+        Self::Sqlite(Sqlite(path))
     }
 
     pub fn push_many_with_description(&self, items: Vec<NewItem>) -> Result<Vec<Item>> {

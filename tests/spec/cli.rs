@@ -6,6 +6,9 @@ use tempfile::TempDir;
 fn sq_cmd() -> Command {
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("sq");
     cmd.env_remove("SQ_BACKEND")
+        .env_remove("SQ_SQLITE_PATH")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("HOME")
         .env_remove("SQ_QUEUE_PATH")
         .args(["--backend", crate::BACKEND]);
     cmd

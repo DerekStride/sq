@@ -67,11 +67,35 @@ Use `-g, --global` to select the user-global queue at `$XDG_DATA_HOME/sq/issues.
 
 ### Storage backends
 
-Select storage with `--backend filesystem|sqlite|http`, then `SQ_BACKEND` if the flag is absent. The default is `filesystem` (JSONL). There is no backend config file. HTTP exits with `HTTP backend not implemented` before queue discovery.
+SQ defaults to `filesystem` (JSONL). To share a local SQLite file with Agent Mail, Agent ID or Agent Question, put the same absolute filename in each tool’s own configuration. Any subset of tools can use the file independently.
 
-Queue selection is independent. Use either `--queue` or `--global` to override `SQ_QUEUE_PATH`, which overrides discovery. In a linked worktree, discovery also checks the corresponding directory and its ancestors in the main worktree before falling back to the current directory.
+SQ reads `$XDG_CONFIG_HOME/sq/config.toml`, falling back to `$HOME/.config/sq/config.toml` when `XDG_CONFIG_HOME` is empty or unset. A missing file is fine. Invalid TOML, unknown keys and unsupported backend names produce an error.
 
-SQLite appends `.sqlite3` to the resolved path, including explicit paths. For example, `-q work.jsonl` uses `work.jsonl.sqlite3`, and the local default is `.sift/issues.jsonl.sqlite3`. SQLite discovery recognizes either sibling as a queue location. Filesystem discovery only checks JSONL. Each database is an independent queue, created on first write. Switching backends never imports or synchronizes tasks.
+```toml
+backend = "sqlite"
+
+[sqlite]
+path = "/absolute/path/agent-tools.sqlite3"
+```
+
+| Setting | Flag | Environment | TOML | Default |
+| --- | --- | --- | --- | --- |
+| Backend | `--backend` | `SQ_BACKEND` | `backend` | `filesystem` |
+| Database file | `--sqlite-path` | `SQ_SQLITE_PATH` | `sqlite.path` | Private queue sibling |
+
+For each setting, the flag wins over the environment, then TOML, then the default. Paths from TOML are relative to the config directory. Flag and environment paths are relative to the working directory. Only `sqlite` opens the database. A path alone leaves the selected backend unchanged. `http` exits with `HTTP backend not implemented` before opening storage.
+
+An explicit SQLite path is the exact filename and selects one queue across projects. It bypasses queue discovery, `-q`, `--global` and `SQ_QUEUE_PATH`. For example, `sq --backend sqlite --sqlite-path ./shared.db list` uses `./shared.db`.
+
+Without an explicit SQLite path, the private database location follows the existing queue selection. Either `--queue` or `--global` overrides `SQ_QUEUE_PATH`, which overrides discovery. SQ appends `.sqlite3` to that queue path, so `-q work.jsonl` uses `work.jsonl.sqlite3` and the local default is `.sift/issues.jsonl.sqlite3`. SQLite discovery recognizes either sibling. Filesystem discovery only checks JSONL. In a linked worktree, discovery also checks the corresponding directory and ancestors in the main worktree before falling back to the current directory.
+
+#### Sharing and compatibility
+
+Use a local filesystem on a single machine. SQLite runs in WAL mode with a 15-second busy timeout and one writer at a time. Avoid network mounts. Each component owns its tables and version row. SQ uses the `sq_` namespace and version 1 in `agent_tools_schema_versions` under the agent-tools application ID `0x4147544C`. The global `user_version` stays zero.
+
+Switching backends never imports or synchronizes tasks. SQ rejects foreign databases, experimental SQ databases and newer SQ schema versions. Choose a fresh filename or use a compatible tool version to export your data and deliberately import it into a new file. Keep the original until you verify the result.
+
+#### Example workflow
 
 ```sh
 export SQ_BACKEND=sqlite

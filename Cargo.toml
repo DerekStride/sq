@@ -20,6 +20,7 @@ anyhow = "1.0"
 thiserror = "2.0"
 nanoid = "0.4"
 rusqlite = { version = "0.32", features = ["bundled"] }
+toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [dev-dependencies]
 tempfile = "3.0"

@@ -1,8 +1,4 @@
-use clap::Parser;
-use sift_queue::{
-    queue::{Item, NewItem, Source, Store, UpdateAttrs},
-    Cli,
-};
+use sift_queue::queue::{Item, NewItem, Queue, Source, Store, UpdateAttrs};
 use std::collections::HashSet;
 use tempfile::TempDir;
 
@@ -12,17 +8,12 @@ struct QueueFixture {
 
 fn test_queue(dir: &TempDir) -> QueueFixture {
     let path = dir.path().join("queue.jsonl");
-    let cli = Cli::parse_from([
-        "sq",
-        "--backend",
-        crate::BACKEND,
-        "-q",
-        path.to_str().unwrap(),
-        "list",
-    ]);
-    QueueFixture {
-        store: Store::resolve(&cli).unwrap(),
-    }
+    let store = match crate::BACKEND {
+        "sqlite" => Store::sqlite(path.with_extension("jsonl.sqlite3")),
+        "filesystem" => Store::Filesystem(Queue::new(path)),
+        name => panic!("Unknown spec backend {name}"),
+    };
+    QueueFixture { store }
 }
 
 impl QueueFixture {
