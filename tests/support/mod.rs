@@ -1,0 +1,19 @@
+use std::{path::Path, process::Command};
+
+pub fn sq(dir: &Path) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_sq"));
+    c.current_dir(dir)
+        .env_remove("SQ_QUEUE_PATH")
+        .env_remove("SQ_BACKEND");
+    c
+}
+
+pub fn run(c: &mut Command, args: &[&str]) -> String {
+    let out = c.args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().into()
+}

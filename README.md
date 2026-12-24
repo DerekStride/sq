@@ -178,13 +178,22 @@ The default title template is `{{match_count}}:{{filepath}}`. Available variable
 # Build and run
 cargo run -- --help
 
-# Run all tests (unit + integration)
-cargo test
+# Run everything, including both storage implementations
+cargo test --locked --all
 
-# Run only integration tests
-cargo test --test cli_integration
-cargo test --test queue_parity
+# Run one backend's shared specs, or narrow by operation
+cargo test --locked --test filesystem
+cargo test --locked --test sqlite
+cargo test --locked --test sqlite spec::claims
+
+# Run the remaining CI checks once
+cargo test --locked --lib --bins --test storage --test backends
+cargo test --locked --doc
 ```
+
+Add behavioral specs under `tests/spec/`. The `filesystem` and `sqlite` Cargo targets compile the same CLI, queue and claim specs with an explicit backend. They use temporary queues, check the actual storage format and run independently of your shell’s `SQ_BACKEND` and `SQ_QUEUE_PATH`.
+
+The core job runs model, JSONL and filesystem API tests in `tests/storage.rs`, and default selection, isolation and SQLite rollback checks in `tests/backends.rs`. Unit tests cover discovery and other internal helpers.
 
 ## FAQ
 

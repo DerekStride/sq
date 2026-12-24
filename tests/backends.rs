@@ -1,104 +1,8 @@
+mod support;
 use serde_json::Value;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{fs, process::Command};
+use support::{run, sq};
 use tempfile::tempdir;
-
-fn sq(dir: &Path) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_sq"));
-    c.current_dir(dir)
-        .env_remove("SQ_QUEUE_PATH")
-        .env_remove("SQ_BACKEND");
-    c
-}
-fn run(c: &mut Command, args: &[&str]) -> String {
-    let out = c.args(args).output().unwrap();
-    assert!(
-        out.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim().into()
-}
-
-#[test]
-fn dependency_lifecycle_and_competing_claims() {
-    for backend in ["filesystem", "sqlite"] {
-        let dir = tempdir().unwrap();
-        let command = || {
-            let mut c = sq(dir.path());
-            c.args(["--backend", backend]);
-            c
-        };
-        let first = run(&mut command(), &["add", "--title", "first"]);
-        let second = run(
-            &mut command(),
-            &[
-                "add",
-                "--title",
-                "second",
-                "--blocked-by",
-                &format!("missing,{first}"),
-            ],
-        );
-        let show = || {
-            serde_json::from_str::<Value>(&run(&mut command(), &["show", &second, "--json"]))
-                .unwrap()
-        };
-        assert_eq!(show()["status"], "blocked");
-        assert!(!command()
-            .args(["edit", &second, "--claim"])
-            .output()
-            .unwrap()
-            .status
-            .success());
-        let children: Vec<_> = (0..8)
-            .map(|_| {
-                command()
-                    .args(["edit", &first, "--claim"])
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .unwrap()
-            })
-            .collect();
-        let mut winners = 0;
-        for child in children {
-            let out = child.wait_with_output().unwrap();
-            if out.status.success() {
-                winners += 1;
-            } else {
-                let err = String::from_utf8_lossy(&out.stderr);
-                assert!(
-                    err.contains("not ready") || err.contains("changed concurrently"),
-                    "{err}"
-                );
-            }
-        }
-        assert_eq!(winners, 1);
-        assert_eq!(run(&mut command(), &["list", "--ready", "--json"]), "[]");
-        run(&mut command(), &["close", &first]);
-        let ready: Value =
-            serde_json::from_str(&run(&mut command(), &["list", "--ready", "--json"])).unwrap();
-        assert_eq!(ready[0]["id"], second);
-        run(
-            &mut command(),
-            &[
-                "edit",
-                &second,
-                "--claim",
-                "--merge-metadata",
-                r#"{"run":"abc"}"#,
-            ],
-        );
-        assert_eq!(show()["metadata"]["run"], "abc");
-        assert_eq!(show()["status"], "in_progress");
-        run(&mut command(), &["rm", &first]);
-        assert_eq!(show()["blocked_by"], serde_json::json!(["missing", first]));
-    }
-}
 
 #[test]
 fn selection_discovery_and_isolation() {
@@ -199,4 +103,14 @@ fn reject_unknown_storage_without_modifying_data() {
         assert_eq!(fs::read(&path).unwrap(), before);
     }
     assert!(!tmp.path().join("other").exists());
+}
+
+#[test]
+fn unconfigured_cli_writes_jsonl() {
+    let dir = tempdir().unwrap();
+    let id = run(&mut sq(dir.path()), &["add", "--title", "default"]);
+    let data = fs::read_to_string(dir.path().join(".sift/issues.jsonl")).unwrap();
+    let item: sift_queue::queue::Item = serde_json::from_str(&data).unwrap();
+    assert_eq!(item.id, id);
+    assert!(!dir.path().join(".sift/issues.jsonl.sqlite3").exists());
 }

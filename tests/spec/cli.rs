@@ -4,7 +4,35 @@ use std::fs;
 use tempfile::TempDir;
 
 fn sq_cmd() -> Command {
-    assert_cmd::cargo::cargo_bin_cmd!("sq")
+    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("sq");
+    cmd.env_remove("SQ_BACKEND")
+        .env_remove("SQ_QUEUE_PATH")
+        .args(["--backend", crate::BACKEND]);
+    cmd
+}
+
+// Read back through a separate process so assertions exercise persistence.
+fn persisted(path: &std::path::Path) -> String {
+    super::assert_storage(path, true);
+    let out = sq_cmd()
+        .arg("-q")
+        .arg(path)
+        .args(["list", "--all", "--json"])
+        .assert()
+        .success();
+    let items: Vec<serde_json::Value> = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    serde_json::to_string(&items).unwrap()
+}
+
+fn create_empty_queue(qp: &str) {
+    let out = sq_cmd()
+        .args(["-q", qp, "add", "--title", "seed"])
+        .assert()
+        .success();
+    let id = std::str::from_utf8(&out.get_output().stdout)
+        .unwrap()
+        .trim();
+    sq_cmd().args(["-q", qp, "rm", id]).assert().success();
 }
 
 fn queue_path(dir: &TempDir) -> String {
@@ -50,7 +78,7 @@ fn test_add_text_source() {
     assert_eq!(id.len(), 3);
 
     // Verify it's in the queue
-    let content = fs::read_to_string(dir.path().join("queue.jsonl")).unwrap();
+    let content = persisted(qp.as_ref());
     assert!(content.contains(&id));
     assert!(content.contains("Hello world"));
 }
@@ -65,7 +93,7 @@ fn test_add_with_title() {
         .assert()
         .success();
 
-    let content = fs::read_to_string(dir.path().join("queue.jsonl")).unwrap();
+    let content = persisted(qp.as_ref());
     assert!(content.contains("\"title\":\"My Title\""));
 }
 
@@ -87,7 +115,7 @@ fn test_add_with_description() {
         .assert()
         .success();
 
-    let content = fs::read_to_string(dir.path().join("queue.jsonl")).unwrap();
+    let content = persisted(qp.as_ref());
     assert!(content.contains("\"description\":\"My description\""));
 }
 
@@ -109,7 +137,7 @@ fn test_add_with_metadata() {
         .assert()
         .success();
 
-    let content = fs::read_to_string(dir.path().join("queue.jsonl")).unwrap();
+    let content = persisted(qp.as_ref());
     assert!(content.contains("\"workflow\":\"analyze\""));
 }
 
@@ -131,7 +159,7 @@ fn test_add_with_blocked_by() {
         .assert()
         .success();
 
-    let content = fs::read_to_string(dir.path().join("queue.jsonl")).unwrap();
+    let content = persisted(qp.as_ref());
     assert!(content.contains("\"blocked_by\":[\"abc\",\"def\"]"));
 }
 
@@ -215,7 +243,7 @@ fn test_add_multiple_sources() {
         .assert()
         .success();
 
-    let content = fs::read_to_string(dir.path().join("queue.jsonl")).unwrap();
+    let content = persisted(qp.as_ref());
     assert!(content.contains("\"type\":\"text\""));
     assert!(content.contains("\"type\":\"diff\""));
     assert!(content.contains("\"type\":\"file\""));
@@ -344,8 +372,7 @@ fn test_add_non_object_metadata_fails() {
 fn test_list_empty() {
     let dir = TempDir::new().unwrap();
     let qp = queue_path(&dir);
-    fs::create_dir_all(dir.path()).unwrap();
-    fs::write(dir.path().join("queue.jsonl"), "").unwrap();
+    create_empty_queue(&qp);
 
     sq_cmd()
         .args(["-q", &qp, "list"])
@@ -1079,8 +1106,7 @@ fn test_show_full_flag() {
 fn test_show_not_found() {
     let dir = TempDir::new().unwrap();
     let qp = queue_path(&dir);
-    fs::create_dir_all(dir.path()).unwrap();
-    fs::write(dir.path().join("queue.jsonl"), "").unwrap();
+    create_empty_queue(&qp);
 
     sq_cmd()
         .args(["-q", &qp, "show", "zzz"])
@@ -1907,8 +1933,7 @@ fn test_close_help_documents_behavior_only() {
 fn test_status_command_not_found() {
     let dir = TempDir::new().unwrap();
     let qp = queue_path(&dir);
-    fs::create_dir_all(dir.path()).unwrap();
-    fs::write(dir.path().join("queue.jsonl"), "").unwrap();
+    create_empty_queue(&qp);
 
     sq_cmd()
         .args(["-q", &qp, "close", "zzz"])
@@ -1970,8 +1995,7 @@ fn test_rm_json() {
 fn test_rm_not_found() {
     let dir = TempDir::new().unwrap();
     let qp = queue_path(&dir);
-    fs::create_dir_all(dir.path()).unwrap();
-    fs::write(dir.path().join("queue.jsonl"), "").unwrap();
+    create_empty_queue(&qp);
 
     sq_cmd()
         .args(["-q", &qp, "rm", "zzz"])
@@ -2019,7 +2043,7 @@ fn test_collect_by_file_rg_json() {
         .collect();
     assert_eq!(ids.len(), 2);
 
-    let content = fs::read_to_string(dir.path().join("queue.jsonl")).unwrap();
+    let content = persisted(qp.as_ref());
     assert!(content.contains("\"path\":\"app/models/a.rb\""));
     assert!(content.contains("\"path\":\"lib/b.rb\""));
     assert!(content.contains("\"title\":\"1:app/models/a.rb\""));
@@ -2046,7 +2070,7 @@ fn test_collect_by_file_with_title_template() {
         .assert()
         .success();
 
-    let content = fs::read_to_string(dir.path().join("queue.jsonl")).unwrap();
+    let content = persisted(qp.as_ref());
     assert!(content.contains("\"title\":\"collect a.rb (1)\""));
     assert!(content.contains("\"title\":\"collect b.rb (1)\""));
 }
@@ -2228,7 +2252,7 @@ fn test_collect_unsupported_input_fails_atomically() {
             "could not detect a supported stdin format",
         ));
 
-    assert!(!dir.path().join("queue.jsonl").exists());
+    super::assert_storage(qp.as_ref(), false);
 }
 
 #[test]
@@ -2535,7 +2559,7 @@ fn test_env_queue_path() {
         .unwrap();
 
     assert!(output.status.success());
-    assert!(qp.exists());
+    super::assert_storage(&qp, true);
 }
 
 #[test]
@@ -2551,9 +2575,9 @@ fn test_default_queue_path() {
         .unwrap();
 
     assert!(output.status.success());
-    assert!(qp.exists());
+    super::assert_storage(&qp, true);
 
-    let content = fs::read_to_string(qp).unwrap();
+    let content = persisted(&qp);
     assert!(content.contains("default path test"));
 }
 
@@ -2576,9 +2600,9 @@ fn test_global_flag_uses_xdg_data_home_and_overrides_env_queue() {
         .unwrap();
 
     assert!(output.status.success());
-    assert!(global_queue.exists());
-    assert!(!env_queue.exists());
-    assert!(!cwd.join(".sift/issues.jsonl").exists());
+    super::assert_storage(&global_queue, true);
+    super::assert_storage(&env_queue, false);
+    super::assert_storage(&cwd.join(".sift/issues.jsonl"), false);
 
     sq_cmd()
         .current_dir(&cwd)
@@ -2606,10 +2630,8 @@ fn test_global_flag_falls_back_to_home() {
         .unwrap();
 
     assert!(output.status.success());
-    assert!(global_queue.exists());
-    assert!(fs::read_to_string(global_queue)
-        .unwrap()
-        .contains("home fallback test"));
+    super::assert_storage(&global_queue, true);
+    assert!(persisted(&global_queue).contains("home fallback test"));
 }
 
 #[test]
@@ -2671,4 +2693,16 @@ fn test_json_output_includes_priority_when_present() {
 
     assert_eq!(json["id"], id);
     assert_eq!(json["priority"], 1);
+}
+
+#[test]
+fn edit_missing_task_fails() {
+    let dir = TempDir::new().unwrap();
+    let qp = queue_path(&dir);
+    sq_cmd()
+        .args(["-q", &qp, "edit", "zzz", "--set-title", "missing"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("Item not found: zzz"));
+    super::assert_storage(qp.as_ref(), false);
 }

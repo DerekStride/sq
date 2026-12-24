@@ -7,8 +7,9 @@
   - `src/main.rs` (subcommand dispatch)
   - `src/queue/mod.rs` (queue model + JSONL persistence)
   - `src/cli/commands/*.rs` (subcommand handlers)
-  - `tests/cli_integration.rs` (end-to-end CLI behavior)
-  - `tests/queue_parity.rs` (queue model + serialization behavior)
+  - `tests/spec/cli.rs` (end-to-end CLI behavior)
+  - `tests/spec/queue.rs` (shared queue behavior)
+  - `tests/storage.rs` and `tests/backends.rs` (format, backend selection and storage-specific tests)
 
 ## Development workflow
 
@@ -54,7 +55,7 @@ cargo test test_name
   - `src/lib.rs` (arg structs / `Commands` enum)
   - `src/main.rs` (dispatch)
   - `src/cli/commands/*` (implementation)
-  - `tests/cli_integration.rs` (coverage)
+  - `tests/spec/cli.rs` (coverage)
 
 - Change item fields:
   - `src/queue/mod.rs` (`Item`, serializer, update attrs)
