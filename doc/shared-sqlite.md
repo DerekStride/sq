@@ -1,6 +1,6 @@
 # Agent Tools shared SQLite protocol, version 1
 
-[SQ](https://github.com/DerekStride/sq), [Agent Mail](https://github.com/DerekStride/agent-mail), [Agent ID](https://github.com/DerekStride/agent-id-cli) and [Agent Question](https://github.com/DerekStride/agent-question) can independently open the same local file. The [shared design note](https://chatgpt.com/space/page_f3293ebc374c8191ac2efd9f22193a8b) records the decisions. This protocol concerns storage only. See [SQ operations](queue-operations.md) for task behavior.
+[SQ](https://github.com/DerekStride/sq), [Agent Mail](https://github.com/DerekStride/agent-mail), [Agent ID](https://github.com/DerekStride/agent-id) and [Agent Question](https://github.com/DerekStride/agent-question) can independently open the same local file. The [shared design note](https://chatgpt.com/space/page_f3293ebc374c8191ac2efd9f22193a8b) records the decisions. This protocol concerns storage only. See [SQ operations](queue-operations.md) for task behavior.
 
 ## File selection
 
