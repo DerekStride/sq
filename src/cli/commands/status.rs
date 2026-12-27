@@ -1,9 +1,8 @@
 use crate::cli::help::{HelpDoc, HelpSection};
-use crate::queue::{Queue, UpdateAttrs};
+use crate::queue::{Store, UpdateAttrs};
 use crate::StatusArgs;
 use anyhow::Result;
 use clap::builder::{StyledStr, Styles};
-use std::path::PathBuf;
 
 pub fn close_after_help(styles: &Styles) -> StyledStr {
     HelpDoc::new()
@@ -21,9 +20,7 @@ pub fn close_after_help(styles: &Styles) -> StyledStr {
         .render(styles)
 }
 
-pub fn execute(args: &StatusArgs, queue_path: PathBuf, status: &str) -> Result<i32> {
-    let queue = Queue::new(queue_path);
-
+pub fn execute(args: &StatusArgs, queue: Store, status: &str) -> Result<i32> {
     let id = match &args.id {
         Some(id) => id.as_str(),
         None => {
@@ -32,7 +29,7 @@ pub fn execute(args: &StatusArgs, queue_path: PathBuf, status: &str) -> Result<i
         }
     };
 
-    let existing = match queue.find(id) {
+    let existing = match queue.find(id)? {
         Some(item) => item,
         None => {
             eprintln!("Error: Item not found: {}", id);
@@ -43,7 +40,7 @@ pub fn execute(args: &StatusArgs, queue_path: PathBuf, status: &str) -> Result<i
     if existing.status == status {
         let existing_id = existing.id.clone();
         if args.json {
-            let existing = queue.item_with_computed_status(existing);
+            let existing = queue.item_with_computed_status(existing)?;
             let json = serde_json::to_string_pretty(&existing.to_json_value())?;
             println!("{}", json);
         } else {
@@ -58,10 +55,10 @@ pub fn execute(args: &StatusArgs, queue_path: PathBuf, status: &str) -> Result<i
         ..Default::default()
     };
 
-    match queue.update(id, attrs)? {
+    match queue.update(&existing, attrs)? {
         Some(updated) => {
             if args.json {
-                let updated = queue.item_with_computed_status(updated);
+                let updated = queue.item_with_computed_status(updated)?;
                 let json = serde_json::to_string_pretty(&updated.to_json_value())?;
                 println!("{}", json);
             } else {

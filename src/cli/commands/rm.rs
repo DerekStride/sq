@@ -1,9 +1,8 @@
 use crate::cli::help::{HelpDoc, HelpSection};
-use crate::queue::Queue;
+use crate::queue::Store;
 use crate::RmArgs;
 use anyhow::Result;
 use clap::builder::{StyledStr, Styles};
-use std::path::PathBuf;
 
 pub fn after_help(styles: &Styles) -> StyledStr {
     HelpDoc::new()
@@ -32,9 +31,7 @@ pub fn after_help(styles: &Styles) -> StyledStr {
 }
 
 /// Execute the `sq rm` command.
-pub fn execute(args: &RmArgs, queue_path: PathBuf) -> Result<i32> {
-    let queue = Queue::new(queue_path);
-
+pub fn execute(args: &RmArgs, queue: Store) -> Result<i32> {
     let id = match &args.id {
         Some(ref id) => id.as_str(),
         None => {

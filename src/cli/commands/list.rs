@@ -1,12 +1,12 @@
 use crate::cli::formatters;
 use crate::cli::help::{HelpDoc, HelpSection};
-use crate::queue::{parse_priority_value, Item, Queue, VALID_DISPLAY_STATUSES};
+use crate::queue::{parse_priority_value, Item, Store, VALID_DISPLAY_STATUSES};
 use crate::ListArgs;
 use anyhow::Result;
 use clap::builder::{StyledStr, Styles};
 use std::collections::HashSet;
 use std::io::Write;
-use std::path::PathBuf;
+
 use std::process::{Command, Stdio};
 
 pub fn after_help(styles: &Styles) -> StyledStr {
@@ -61,9 +61,7 @@ pub fn after_help(styles: &Styles) -> StyledStr {
 }
 
 /// Execute the `sq list` command.
-pub fn execute(args: &ListArgs, queue_path: PathBuf) -> Result<i32> {
-    let queue = Queue::new(queue_path);
-
+pub fn execute(args: &ListArgs, queue: Store) -> Result<i32> {
     for status in &args.status {
         if !VALID_DISPLAY_STATUSES.contains(&status.as_str()) {
             eprintln!(
@@ -76,12 +74,12 @@ pub fn execute(args: &ListArgs, queue_path: PathBuf) -> Result<i32> {
     }
 
     let mut items: Vec<Item> = if args.ready {
-        queue.items_with_computed_status(queue.ready())
+        queue.ready()?
     } else if args.all || !args.status.is_empty() {
-        queue.all_with_computed_status()
+        queue.all_with_computed_status()?
     } else {
         queue
-            .all_with_computed_status()
+            .all_with_computed_status()?
             .into_iter()
             .filter(|item| item.status != "closed")
             .collect()

@@ -1,10 +1,9 @@
 use crate::cli::help::{HelpDoc, HelpSection};
-use crate::queue::{parse_priority_value, Queue, Source};
+use crate::queue::{parse_priority_value, Source, Store};
 use crate::AddArgs;
 use anyhow::Result;
 use clap::builder::{StyledStr, Styles};
 use std::io::Read;
-use std::path::PathBuf;
 
 pub fn after_help(styles: &Styles) -> StyledStr {
     HelpDoc::new()
@@ -20,9 +19,7 @@ pub fn after_help(styles: &Styles) -> StyledStr {
 }
 
 /// Execute the `sq add` command.
-pub fn execute(args: &AddArgs, queue_path: PathBuf) -> Result<i32> {
-    let queue = Queue::new(queue_path);
-
+pub fn execute(args: &AddArgs, queue: Store) -> Result<i32> {
     let mut sources: Vec<Source> = Vec::new();
 
     for path in &args.diff {
@@ -114,17 +111,19 @@ pub fn execute(args: &AddArgs, queue_path: PathBuf) -> Result<i32> {
         None => Vec::new(),
     };
 
-    let item = queue.push(
-        sources,
-        args.title.clone(),
-        args.description.clone(),
-        priority,
-        metadata,
-        blocked_by,
-    )?;
+    let item = queue
+        .push_many_with_description(vec![crate::queue::NewItem {
+            sources,
+            title: args.title.clone(),
+            description: args.description.clone(),
+            priority,
+            metadata,
+            blocked_by,
+        }])?
+        .remove(0);
 
     if args.json {
-        let item = queue.item_with_computed_status(item);
+        let item = queue.item_with_computed_status(item)?;
         let json = serde_json::to_string_pretty(&item.to_json_value())?;
         println!("{}", json);
     } else {

@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod collect;
+mod config;
 pub mod queue;
 pub mod queue_path;
 
@@ -11,9 +12,17 @@ use std::path::PathBuf;
     name = "sq",
     version,
     about = "Lightweight task-list CLI with structured sources",
-    long_about = "sq is a lightweight task-list CLI with structured sources.\n\nIt manages tasks in a JSONL file. You can use it directly from the shell or instruct agents to manage them for you."
+    long_about = "sq is a lightweight task-list CLI with structured sources.\n\nIt manages tasks in a JSONL file by default. You can use it directly from the shell or instruct agents to manage them for you."
 )]
 pub struct Cli {
+    /// Storage backend (overrides SQ_BACKEND, default filesystem)
+    #[arg(long, global = true, value_enum)]
+    pub backend: Option<Backend>,
+
+    /// Exact SQLite database file (overrides SQ_SQLITE_PATH and config)
+    #[arg(long, global = true, value_name = "PATH")]
+    pub sqlite_path: Option<PathBuf>,
+
     /// Path to task file
     #[arg(
         short = 'q',
@@ -264,6 +273,10 @@ pub struct EditArgs {
     #[arg(long = "set-description", value_name = "TEXT", display_order = 2)]
     pub set_description: Option<String>,
 
+    /// Atomically move a ready item to in_progress
+    #[arg(long, conflicts_with_all=["set_status","set_blocked_by"])]
+    pub claim: bool,
+
     /// Change status (pending|in_progress|closed)
     #[arg(long = "set-status", value_name = "STATUS", display_order = 3)]
     pub set_status: Option<String>,
@@ -331,4 +344,12 @@ pub struct RmArgs {
     /// Output as JSON
     #[arg(long = "json")]
     pub json: bool,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    Filesystem,
+    Sqlite,
+    Http,
 }

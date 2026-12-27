@@ -1,13 +1,10 @@
 use crate::cli::formatters;
-use crate::queue::Queue;
+use crate::queue::Store;
 use crate::ShowArgs;
 use anyhow::Result;
-use std::path::PathBuf;
 
 /// Execute the `sq show` command.
-pub fn execute(args: &ShowArgs, queue_path: PathBuf) -> Result<i32> {
-    let queue = Queue::new(queue_path);
-
+pub fn execute(args: &ShowArgs, queue: Store) -> Result<i32> {
     let id = match &args.id {
         Some(id) => id.as_str(),
         None => {
@@ -16,7 +13,7 @@ pub fn execute(args: &ShowArgs, queue_path: PathBuf) -> Result<i32> {
         }
     };
 
-    let item = match queue.find_with_computed_status(id) {
+    let item = match queue.find_with_computed_status(id)? {
         Some(item) => item,
         None => {
             eprintln!("Error: Item not found: {}", id);

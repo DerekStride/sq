@@ -1,11 +1,10 @@
 use crate::cli::help::{HelpDoc, HelpSection};
 use crate::collect::{detect_format, render_title, Format};
-use crate::queue::{parse_priority_value, NewItem, Queue, Source};
+use crate::queue::{parse_priority_value, NewItem, Source, Store};
 use crate::CollectArgs;
 use anyhow::Result;
 use clap::builder::{StyledStr, Styles};
 use std::io::{IsTerminal, Read};
-use std::path::PathBuf;
 
 pub fn after_help(styles: &Styles) -> StyledStr {
     HelpDoc::new()
@@ -38,7 +37,7 @@ pub fn after_help(styles: &Styles) -> StyledStr {
 }
 
 /// Execute the `sq collect` command.
-pub fn execute(args: &CollectArgs, queue_path: PathBuf) -> Result<i32> {
+pub fn execute(args: &CollectArgs, queue: Store) -> Result<i32> {
     if !args.by_file {
         eprintln!("Error: collect requires a split mode (currently only --by-file is supported)");
         return Ok(1);
@@ -157,11 +156,10 @@ pub fn execute(args: &CollectArgs, queue_path: PathBuf) -> Result<i32> {
         });
     }
 
-    let queue = Queue::new(queue_path);
     let items = queue.push_many_with_description(new_items)?;
 
     if args.json {
-        let items = queue.items_with_computed_status(items);
+        let items = queue.items_with_computed_status(items)?;
         let json_values: Vec<serde_json::Value> = items.iter().map(|i| i.to_json_value()).collect();
         let json = serde_json::to_string_pretty(&json_values)?;
         println!("{}", json);

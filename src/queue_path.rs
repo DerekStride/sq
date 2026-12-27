@@ -1,3 +1,4 @@
+use crate::config::absolute_env;
 use anyhow::{anyhow, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,7 +17,7 @@ pub fn resolve_queue_path(cli_flag: Option<&PathBuf>, use_global: bool) -> Resul
         return Ok(path.clone());
     }
     if use_global {
-        return global_queue_path();
+        return Ok(data_dir("global")?.join("issues.jsonl"));
     }
     if let Ok(env_path) = std::env::var("SQ_QUEUE_PATH") {
         return Ok(PathBuf::from(env_path));
@@ -31,22 +32,48 @@ pub fn resolve_queue_path(cli_flag: Option<&PathBuf>, use_global: bool) -> Resul
     Ok(resolve_implicit_queue_path(&cwd, git.as_ref()))
 }
 
-fn global_queue_path() -> Result<PathBuf> {
-    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty()) {
-        return Ok(PathBuf::from(data_home).join("sq").join("issues.jsonl"));
+fn data_dir(scope: &str) -> Result<PathBuf> {
+    absolute_env("XDG_DATA_HOME")
+        .or_else(|| absolute_env("HOME").map(|home| home.join(".local/share")))
+        .map(|base| base.join("sq"))
+        .ok_or_else(|| {
+            anyhow!(
+                "cannot resolve {scope} queue path: XDG_DATA_HOME and HOME are unset or relative"
+            )
+        })
+}
+
+pub(crate) fn resolve_sqlite_path(cli_flag: Option<&PathBuf>, use_global: bool) -> Result<PathBuf> {
+    if cli_flag.is_some() || use_global || std::env::var("SQ_QUEUE_PATH").is_ok() {
+        let mut path = resolve_queue_path(cli_flag, use_global)?;
+        path.as_mut_os_string().push(".sqlite3");
+        return Ok(path);
     }
 
-    let home = std::env::var_os("HOME")
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| {
-            anyhow!("cannot resolve global queue path: XDG_DATA_HOME and HOME are unset")
-        })?;
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let root = git_context(&cwd)
+        .map(|git| git.worktree_root)
+        .unwrap_or_else(|| cwd.clone());
+    // A nested JSONL queue defines a scope without importing its contents.
+    // Never cross into the main worktree for implicit SQLite storage.
+    let scope = cwd
+        .ancestors()
+        .take_while(|path| path.starts_with(&root))
+        .find(|path| path.join(".sift/issues.jsonl").is_file())
+        .unwrap_or(&root);
 
-    Ok(PathBuf::from(home)
-        .join(".local")
-        .join("share")
-        .join("sq")
-        .join("issues.jsonl"))
+    // Stable FNV-1a 128 over native path bytes. A fixed algorithm avoids
+    // changing filenames with Rust's DefaultHasher or losing non-UTF8 bytes.
+    let key = scope
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .fold(0x6c62272e07bb014262b821756295c58d_u128, |hash, byte| {
+            (hash ^ u128::from(*byte)).wrapping_mul(0x1000000000000000000013b)
+        });
+    Ok(data_dir("project")?
+        .join("projects")
+        .join(format!("{key:032x}.sqlite3")))
 }
 
 fn resolve_implicit_queue_path(cwd: &Path, git: Option<&GitContext>) -> PathBuf {
