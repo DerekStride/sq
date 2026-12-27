@@ -6,12 +6,16 @@ use tempfile::TempDir;
 fn sq_cmd() -> Command {
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("sq");
     cmd.env_remove("SQ_BACKEND")
+        .env_remove("SQ_HTTP_URL")
         .env_remove("SQ_SQLITE_PATH")
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("XDG_DATA_HOME")
         .env_remove("HOME")
         .env_remove("SQ_QUEUE_PATH")
         .args(["--backend", crate::BACKEND]);
+    if crate::BACKEND == "http" {
+        cmd.env("SQ_HTTP_URL", super::remote::url());
+    }
     cmd
 }
 
@@ -2586,7 +2590,7 @@ fn test_default_queue_path() {
         .assert()
         .success()
         .stdout(predicate::str::contains("default path test"));
-    if crate::BACKEND == "filesystem" {
+    if crate::BACKEND != "sqlite" {
         super::assert_storage(&qp, true);
         assert!(!data.exists());
     } else {
@@ -2657,6 +2661,14 @@ fn test_global_flag_falls_back_to_home() {
 
 #[test]
 fn test_global_flag_requires_a_resolvable_home() {
+    if crate::BACKEND == "http" {
+        sq_cmd()
+            .args(["list", "-g", "--json"])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("[]"));
+        return;
+    }
     sq_cmd()
         .env_remove("SQ_QUEUE_PATH")
         .env_remove("XDG_DATA_HOME")

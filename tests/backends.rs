@@ -27,7 +27,7 @@ fn selection_discovery_and_isolation() {
         .output()
         .unwrap();
     assert!(!http.status.success());
-    assert!(String::from_utf8_lossy(&http.stderr).contains("HTTP backend not implemented"));
+    assert!(String::from_utf8_lossy(&http.stderr).contains("HTTP backend requires"));
     assert!(!root.join(".sift").exists());
     let id = run(
         project(root).env("SQ_BACKEND", "sqlite"),
@@ -124,3 +124,55 @@ fn unconfigured_cli_writes_jsonl() {
 
 #[path = "backends/shared.rs"]
 mod shared;
+
+#[test]
+fn http_url_precedence_and_lost_response_do_not_replay_or_fall_back() {
+    use std::io::Read;
+    use std::net::TcpListener;
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    fs::create_dir(dir.join("sq")).unwrap();
+    let cmd = || {
+        let mut c = sq(dir);
+        c.env("XDG_CONFIG_HOME", dir);
+        c
+    };
+    for source in ["config", "env", "flag"] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/prefix/", listener.local_addr().unwrap());
+        let config = if source == "config" { &url } else { "invalid" };
+        fs::write(
+            dir.join("sq/config.toml"),
+            format!("backend='http'\n[http]\nurl='{config}'"),
+        )
+        .unwrap();
+        let mut c = cmd();
+        if source == "env" {
+            c.env("SQ_HTTP_URL", &url);
+        }
+        if source == "flag" {
+            c.env("SQ_HTTP_URL", "invalid").args(["--http-url", &url]);
+        }
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut buf = [0; 26];
+            conn.read_exact(&mut buf).unwrap();
+            assert!(buf.starts_with(b"POST /prefix/v1/sq/add "));
+            drop(conn);
+            listener
+        });
+        let out = c.args(["add", "--title", "lost"]).output().unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("outcome unknown"),
+            "{out:?}"
+        );
+        let listener = server.join().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert!(!dir.join(".sift").exists());
+    }
+}

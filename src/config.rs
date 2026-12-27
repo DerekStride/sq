@@ -9,6 +9,14 @@ pub(crate) struct Config {
     pub backend: Option<Backend>,
     #[serde(default)]
     pub sqlite: SqliteConfig,
+    #[serde(default)]
+    pub http: HttpConfig,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HttpConfig {
+    pub url: Option<String>,
 }
 
 #[derive(Default, Deserialize)]

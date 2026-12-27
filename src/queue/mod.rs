@@ -1,3 +1,4 @@
+pub mod http;
 mod sqlite;
 mod store;
 use anyhow::{Context, Result};
@@ -146,7 +147,9 @@ pub fn parse_priority_value(input: &str) -> Result<u8> {
         .with_context(|| format!("Invalid priority: {input}. Valid: 0-4"))?;
 
     if !VALID_PRIORITY_RANGE.contains(&priority) {
-        anyhow::bail!("Invalid priority: {input}. Valid: 0-4");
+        anyhow::bail!(OperationError::Invalid(format!(
+            "Invalid priority: {input}. Valid: 0-4"
+        )));
     }
 
     Ok(priority)
@@ -176,6 +179,8 @@ pub struct Queue {
     pub path: PathBuf,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewItem {
     pub sources: Vec<Source>,
     pub title: Option<String>,
@@ -216,7 +221,9 @@ impl Queue {
     /// Add many new items to the queue under a single lock.
     pub fn push_many_with_description(&self, items: Vec<NewItem>) -> Result<Vec<Item>> {
         if items.is_empty() {
-            anyhow::bail!("At least one item is required");
+            anyhow::bail!(OperationError::Invalid(
+                "At least one item is required".into()
+            ));
         }
 
         for item in &items {
@@ -342,10 +349,10 @@ impl Queue {
 
             let original = items[index].clone();
             if claim && !original.ready(Some(&open_ids_for_items(&items))) {
-                anyhow::bail!("Item is not ready to claim");
+                anyhow::bail!(OperationError::NotReady);
             }
             if expected.is_some_and(|e| e != &original) {
-                anyhow::bail!("Item changed concurrently, retry edit");
+                anyhow::bail!(OperationError::Changed);
             }
             let item = &mut items[index];
 
@@ -409,11 +416,11 @@ impl Queue {
     fn apply_update(item: &mut Item, attrs: UpdateAttrs) -> Result<()> {
         if let Some(status) = &attrs.status {
             if !VALID_STATUSES.contains(&status.as_str()) {
-                anyhow::bail!(
+                anyhow::bail!(OperationError::Invalid(format!(
                     "Invalid status: {}. Valid: {}",
                     status,
                     VALID_STATUSES.join(", ")
-                );
+                )));
             }
             item.status = status.clone();
         }
@@ -449,7 +456,9 @@ impl Queue {
         }
 
         if item.sources.is_empty() && item.title.is_none() && item.description.is_none() {
-            anyhow::bail!("Item requires at least one source, title, or description");
+            anyhow::bail!(OperationError::Invalid(
+                "Item requires at least one source, title, or description".into()
+            ));
         }
 
         Self::validate_source_types(&item.sources)
@@ -458,11 +467,11 @@ impl Queue {
     fn validate_source_types(sources: &[Source]) -> Result<()> {
         for source in sources {
             if !VALID_SOURCE_TYPES.contains(&source.type_.as_str()) {
-                anyhow::bail!(
+                anyhow::bail!(OperationError::Invalid(format!(
                     "Invalid source type: {}. Valid: {}",
                     source.type_,
                     VALID_SOURCE_TYPES.join(", ")
-                );
+                )));
             }
         }
         Ok(())
@@ -615,24 +624,58 @@ fn validate_priority(priority: u8) -> Result<()> {
     if VALID_PRIORITY_RANGE.contains(&priority) {
         Ok(())
     } else {
-        anyhow::bail!("Invalid priority: {}. Valid: 0-4", priority);
+        anyhow::bail!(OperationError::Invalid(format!(
+            "Invalid priority: {}. Valid: 0-4",
+            priority
+        )));
     }
 }
 
 fn validate_blocked_by(item_id: &str, blocked_by: &[String]) -> Result<()> {
     if blocked_by.iter().any(|blocker_id| blocker_id == item_id) {
-        anyhow::bail!("Item cannot block itself: {}", item_id);
+        anyhow::bail!(OperationError::Invalid(format!(
+            "Item cannot block itself: {}",
+            item_id
+        )));
     }
     Ok(())
 }
 
 /// Attributes for updating an item.
-#[derive(Default)]
+#[derive(Debug, thiserror::Error)]
+pub enum OperationError {
+    #[error("Item is not ready to claim")]
+    NotReady,
+    #[error("Item changed concurrently, retry edit")]
+    Changed,
+    #[error("{0}")]
+    Invalid(String),
+}
+
+// Omitted means unchanged, explicit null clears priority or sets JSON metadata to null.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateAttrs {
     pub status: Option<String>,
     pub title: Option<String>,
     pub description: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     pub priority: Option<Option<u8>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     pub metadata: Option<serde_json::Value>,
     pub blocked_by: Option<Vec<String>>,
     pub sources: Option<Vec<Source>>,

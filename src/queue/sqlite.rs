@@ -1,3 +1,4 @@
+use super::OperationError;
 use super::{now_iso8601, Item, NewItem, Queue, UpdateAttrs};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
@@ -169,7 +170,9 @@ impl Sqlite {
 
     pub(super) fn add(&self, items: Vec<NewItem>) -> Result<Vec<Item>> {
         if items.is_empty() {
-            bail!("At least one item is required");
+            bail!(OperationError::Invalid(
+                "At least one item is required".into()
+            ));
         }
         for item in &items {
             Queue::validate_new_item(item)?;
@@ -219,12 +222,12 @@ impl Sqlite {
                         |r| r.get::<_, bool>(0),
                     )?
                 {
-                    bail!("Item is not ready to claim");
+                    bail!(OperationError::NotReady);
                 }
                 return Ok(None);
             };
             if &item != expected {
-                bail!("Item changed concurrently, retry edit");
+                bail!(OperationError::Changed);
             }
             Queue::apply_update(&mut item, attrs)?;
             if &item != expected {

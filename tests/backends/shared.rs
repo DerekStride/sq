@@ -188,7 +188,7 @@ fn config_env_and_flags_resolve_backend_and_filename_independently() {
         .output()
         .unwrap();
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("HTTP backend not implemented"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("HTTP backend requires"));
     assert!(!config.join("data").exists());
     run(
         command()

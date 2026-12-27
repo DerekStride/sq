@@ -19,6 +19,10 @@ pub struct Cli {
     #[arg(long, global = true, value_enum)]
     pub backend: Option<Backend>,
 
+    /// HTTP service base URL (overrides SQ_HTTP_URL and config)
+    #[arg(long, global = true, value_name = "URL")]
+    pub http_url: Option<String>,
+
     /// Exact SQLite database file (overrides SQ_SQLITE_PATH and config)
     #[arg(long, global = true, value_name = "PATH")]
     pub sqlite_path: Option<PathBuf>,
