@@ -996,3 +996,28 @@ fn stale_edits_cannot_overwrite_or_recreate_tasks() {
         .is_none());
     assert!(queue.store.find(&current.id).unwrap().is_none());
 }
+
+#[test]
+fn deletion_between_lookup_and_claim_returns_not_found() {
+    let dir = TempDir::new().unwrap();
+    let queue = test_queue(&dir);
+    let task = queue
+        .push(
+            vec![],
+            Some("delete me".into()),
+            None,
+            None,
+            serde_json::json!({}),
+            vec![],
+        )
+        .unwrap();
+    let expected = queue.store.find(&task.id).unwrap().unwrap();
+    // Force the competing deletion to commit before the guarded claim.
+    test_queue(&dir).store.remove(&task.id).unwrap().unwrap();
+    assert!(queue
+        .store
+        .claim(&expected, UpdateAttrs::default())
+        .unwrap()
+        .is_none());
+    assert!(queue.store.find(&task.id).unwrap().is_none());
+}

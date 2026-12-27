@@ -7,7 +7,8 @@ pub fn sq(dir: &Path) -> Command {
         .env_remove("SQ_BACKEND")
         .env_remove("SQ_SQLITE_PATH")
         .env_remove("XDG_CONFIG_HOME")
-        .env_remove("HOME");
+        .env_remove("HOME")
+        .env_remove("XDG_DATA_HOME");
     c
 }
 

@@ -8,7 +8,8 @@ fn dependency_lifecycle_and_competing_claims() {
     let dir = tempdir().unwrap();
     let command = || {
         let mut c = sq(dir.path());
-        c.args(["--backend", crate::BACKEND]);
+        c.env("XDG_DATA_HOME", dir.path().join("data"))
+            .args(["--backend", crate::BACKEND]);
         c
     };
     let first = run(&mut command(), &["add", "--title", "first"]);

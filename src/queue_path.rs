@@ -1,3 +1,4 @@
+use crate::config::absolute_env;
 use anyhow::{anyhow, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,20 +10,6 @@ use std::process::Command;
 /// 4. Implicit discovery via git worktree semantics
 /// 5. Fallback default path
 pub fn resolve_queue_path(cli_flag: Option<&PathBuf>, use_global: bool) -> Result<PathBuf> {
-    resolve_path(cli_flag, use_global, false)
-}
-pub(crate) fn resolve_path(
-    cli_flag: Option<&PathBuf>,
-    use_global: bool,
-    sqlite: bool,
-) -> Result<PathBuf> {
-    let mut path = resolve_base(cli_flag, use_global, sqlite)?;
-    if sqlite {
-        path.as_mut_os_string().push(".sqlite3");
-    }
-    Ok(path)
-}
-fn resolve_base(cli_flag: Option<&PathBuf>, use_global: bool, sqlite: bool) -> Result<PathBuf> {
     if cli_flag.is_some() && use_global {
         return Err(anyhow!("--global cannot be used with --queue"));
     }
@@ -30,7 +17,7 @@ fn resolve_base(cli_flag: Option<&PathBuf>, use_global: bool, sqlite: bool) -> R
         return Ok(path.clone());
     }
     if use_global {
-        return global_queue_path();
+        return Ok(data_dir("global")?.join("issues.jsonl"));
     }
     if let Ok(env_path) = std::env::var("SQ_QUEUE_PATH") {
         return Ok(PathBuf::from(env_path));
@@ -42,40 +29,64 @@ fn resolve_base(cli_flag: Option<&PathBuf>, use_global: bool, sqlite: bool) -> R
     };
 
     let git = git_context(&cwd);
-    Ok(resolve_implicit_queue_path(&cwd, git.as_ref(), sqlite))
+    Ok(resolve_implicit_queue_path(&cwd, git.as_ref()))
 }
 
-fn global_queue_path() -> Result<PathBuf> {
-    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty()) {
-        return Ok(PathBuf::from(data_home).join("sq").join("issues.jsonl"));
+fn data_dir(scope: &str) -> Result<PathBuf> {
+    absolute_env("XDG_DATA_HOME")
+        .or_else(|| absolute_env("HOME").map(|home| home.join(".local/share")))
+        .map(|base| base.join("sq"))
+        .ok_or_else(|| {
+            anyhow!(
+                "cannot resolve {scope} queue path: XDG_DATA_HOME and HOME are unset or relative"
+            )
+        })
+}
+
+pub(crate) fn resolve_sqlite_path(cli_flag: Option<&PathBuf>, use_global: bool) -> Result<PathBuf> {
+    if cli_flag.is_some() || use_global || std::env::var("SQ_QUEUE_PATH").is_ok() {
+        let mut path = resolve_queue_path(cli_flag, use_global)?;
+        path.as_mut_os_string().push(".sqlite3");
+        return Ok(path);
     }
 
-    let home = std::env::var_os("HOME")
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| {
-            anyhow!("cannot resolve global queue path: XDG_DATA_HOME and HOME are unset")
-        })?;
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let root = git_context(&cwd)
+        .map(|git| git.worktree_root)
+        .unwrap_or_else(|| cwd.clone());
+    // A nested JSONL queue defines a scope without importing its contents.
+    // Never cross into the main worktree for implicit SQLite storage.
+    let scope = cwd
+        .ancestors()
+        .take_while(|path| path.starts_with(&root))
+        .find(|path| path.join(".sift/issues.jsonl").is_file())
+        .unwrap_or(&root);
 
-    Ok(PathBuf::from(home)
-        .join(".local")
-        .join("share")
-        .join("sq")
-        .join("issues.jsonl"))
+    // Stable FNV-1a 128 over native path bytes. A fixed algorithm avoids
+    // changing filenames with Rust's DefaultHasher or losing non-UTF8 bytes.
+    let key = scope
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .fold(0x6c62272e07bb014262b821756295c58d_u128, |hash, byte| {
+            (hash ^ u128::from(*byte)).wrapping_mul(0x1000000000000000000013b)
+        });
+    Ok(data_dir("project")?
+        .join("projects")
+        .join(format!("{key:032x}.sqlite3")))
 }
 
-fn resolve_implicit_queue_path(cwd: &Path, git: Option<&GitContext>, sqlite: bool) -> PathBuf {
+fn resolve_implicit_queue_path(cwd: &Path, git: Option<&GitContext>) -> PathBuf {
     if let Some(git) = git {
-        if let Some(found) = find_existing_queue(&git.cwd, &git.worktree_root, sqlite) {
+        if let Some(found) = find_existing_queue(&git.cwd, &git.worktree_root) {
             return found;
         }
 
         if let Some(main_worktree_root) = linked_main_worktree_root(git) {
             if let Ok(rel_cwd) = git.cwd.strip_prefix(&git.worktree_root) {
-                if let Some(found) = find_existing_queue(
-                    &main_worktree_root.join(rel_cwd),
-                    &main_worktree_root,
-                    sqlite,
-                ) {
+                if let Some(found) =
+                    find_existing_queue(&main_worktree_root.join(rel_cwd), &main_worktree_root)
+                {
                     return found;
                 }
             }
@@ -147,12 +158,12 @@ fn resolve_git_path(cwd: &Path, raw: &str) -> PathBuf {
     std::fs::canonicalize(&absolute).unwrap_or(absolute)
 }
 
-fn find_existing_queue(start: &Path, stop: &Path, sqlite: bool) -> Option<PathBuf> {
+fn find_existing_queue(start: &Path, stop: &Path) -> Option<PathBuf> {
     let mut current = start.to_path_buf();
 
     loop {
         let candidate = current.join(".sift").join("issues.jsonl");
-        if candidate.is_file() || (sqlite && candidate.with_extension("jsonl.sqlite3").is_file()) {
+        if candidate.is_file() {
             return Some(candidate);
         }
 
@@ -198,7 +209,7 @@ mod tests {
         };
 
         assert_eq!(
-            resolve_implicit_queue_path(&cwd, Some(&git), false),
+            resolve_implicit_queue_path(&cwd, Some(&git)),
             ancestor_queue
         );
     }
@@ -218,7 +229,7 @@ mod tests {
         };
 
         assert_eq!(
-            resolve_implicit_queue_path(&cwd, Some(&git), false),
+            resolve_implicit_queue_path(&cwd, Some(&git)),
             cwd.join(".sift/issues.jsonl")
         );
     }
@@ -244,10 +255,7 @@ mod tests {
             git_common_dir: main_root.join(".git"),
         };
 
-        assert_eq!(
-            resolve_implicit_queue_path(&cwd, Some(&git), false),
-            main_queue
-        );
+        assert_eq!(resolve_implicit_queue_path(&cwd, Some(&git)), main_queue);
     }
 
     #[test]
@@ -257,7 +265,7 @@ mod tests {
         fs::create_dir_all(&cwd).unwrap();
 
         assert_eq!(
-            resolve_implicit_queue_path(&cwd, None, false),
+            resolve_implicit_queue_path(&cwd, None),
             PathBuf::from(&cwd).join(".sift/issues.jsonl")
         );
     }

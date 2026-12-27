@@ -41,3 +41,12 @@ jobs:
         run: |
           cargo test --locked --lib --bins --test storage --test backends
           cargo test --locked --doc
+
+  macos-storage:
+    name: macOS / storage
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify SQLite paths, ownership and shared-file safety
+        run: cargo test --locked --test backends

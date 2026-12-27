@@ -122,26 +122,46 @@ fn prepare(db: &mut Connection, path: &std::path::Path) -> Result<()> {
 }
 
 impl Sqlite {
+    fn exists(&self) -> Result<bool> {
+        match self.0.symlink_metadata() {
+            Ok(meta) if meta.is_symlink() => bail!(
+                "SQLite filename must not be a symlink: {}",
+                self.0.display()
+            ),
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     fn transaction<T>(&self, write: bool, op: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE;
+        self.exists()?;
+        let filename = self.0.file_name().context("Expected a SQLite filename")?;
+        let parent = self
+            .0
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
         if write {
-            if let Some(parent) = self.0.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
+            std::fs::create_dir_all(parent)?;
             flags |= OpenFlags::SQLITE_OPEN_CREATE;
         }
-        let mut conn = Connection::open_with_flags(&self.0, flags)
-            .with_context(|| format!("Opening {}", self.0.display()))?;
+        // Resolve only ancestors (e.g. macOS /var). NOFOLLOW protects the
+        // actual open even if the final component changes after the check.
+        let path = parent.canonicalize()?.join(filename);
+        let mut conn = Connection::open_with_flags(&path, flags)
+            .with_context(|| format!("Opening {}", path.display()))?;
         conn.busy_timeout(TIMEOUT)?;
         conn.execute_batch("PRAGMA foreign_keys=ON")?;
-        prepare(&mut conn, &self.0).map_err(|e| anyhow::anyhow!("{}: {e:#}", self.0.display()))?;
+        prepare(&mut conn, &path).map_err(|e| anyhow::anyhow!("{}: {e:#}", self.0.display()))?;
         let behavior = if write {
             TransactionBehavior::Immediate
         } else {
             TransactionBehavior::Deferred
         };
         let tx = conn.transaction_with_behavior(behavior)?;
-        anyhow::ensure!(initialized(&tx, &self.0)?, "Missing SQ schema");
+        anyhow::ensure!(initialized(&tx, &path)?, "Missing SQ schema");
         let result = op(&tx)?;
         tx.commit()?;
         Ok(result)
@@ -171,14 +191,14 @@ impl Sqlite {
     }
 
     pub(super) fn list(&self, ready: bool) -> Result<Vec<Item>> {
-        if !self.0.try_exists()? {
+        if !self.exists()? {
             return Ok(vec![]);
         }
         self.transaction(false, |db| select(db, None, true, ready))
     }
 
     pub(super) fn find(&self, id: &str, display: bool) -> Result<Option<Item>> {
-        if !self.0.try_exists()? {
+        if !self.exists()? {
             return Ok(None);
         }
         self.transaction(false, |db| Ok(select(db, Some(id), display, false)?.pop()))
@@ -192,7 +212,13 @@ impl Sqlite {
     ) -> Result<Option<Item>> {
         self.transaction(true, |db| {
             let Some(mut item) = select(db, Some(&expected.id), false, claim)?.pop() else {
-                if claim {
+                if claim
+                    && db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM sq_tasks WHERE id=?)",
+                        [&expected.id],
+                        |r| r.get::<_, bool>(0),
+                    )?
+                {
                     bail!("Item is not ready to claim");
                 }
                 return Ok(None);
@@ -210,7 +236,7 @@ impl Sqlite {
     }
 
     pub(super) fn remove(&self, id: &str) -> Result<Option<Item>> {
-        if !self.0.try_exists()? {
+        if !self.exists()? {
             return Ok(None);
         }
         self.transaction(true, |db| {

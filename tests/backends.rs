@@ -16,7 +16,13 @@ fn selection_discovery_and_isolation() {
         .status()
         .unwrap()
         .success());
-    let http = sq(root)
+    let data = root.join("data");
+    let project = |dir: &std::path::Path| {
+        let mut cmd = sq(dir);
+        cmd.env("XDG_DATA_HOME", &data);
+        cmd
+    };
+    let http = project(root)
         .args(["--backend", "http", "add", "--title", "test"])
         .output()
         .unwrap();
@@ -24,19 +30,20 @@ fn selection_discovery_and_isolation() {
     assert!(String::from_utf8_lossy(&http.stderr).contains("HTTP backend not implemented"));
     assert!(!root.join(".sift").exists());
     let id = run(
-        sq(root).env("SQ_BACKEND", "sqlite"),
+        project(root).env("SQ_BACKEND", "sqlite"),
         &["add", "--title", "sql"],
     );
-    assert!(root.join(".sift/issues.jsonl.sqlite3").is_file());
+    assert_eq!(fs::read_dir(data.join("sq/projects")).unwrap().count(), 1);
+    assert!(!root.join(".sift/issues.jsonl.sqlite3").exists());
     assert!(!root.join(".sift/issues.jsonl").exists());
-    run(&mut sq(&sub), &["show", &id, "--backend", "sqlite"]);
+    run(&mut project(&sub), &["show", &id, "--backend", "sqlite"]);
     run(
-        sq(root).env("SQ_BACKEND", "sqlite"),
+        project(root).env("SQ_BACKEND", "sqlite"),
         &["--backend", "filesystem", "add", "--title", "json"],
     );
     let path = root.join(".sift/issues.jsonl");
     let bytes = fs::read(&path).unwrap();
-    run(&mut sq(root), &["--backend", "sqlite", "close", &id]);
+    run(&mut project(root), &["--backend", "sqlite", "close", &id]);
     assert_eq!(bytes, fs::read(path).unwrap());
     assert!(!run(&mut sq(root), &["list", "--all", "--json"]).contains("\"sql\""));
     run(

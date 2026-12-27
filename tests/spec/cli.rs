@@ -8,6 +8,7 @@ fn sq_cmd() -> Command {
     cmd.env_remove("SQ_BACKEND")
         .env_remove("SQ_SQLITE_PATH")
         .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_DATA_HOME")
         .env_remove("HOME")
         .env_remove("SQ_QUEUE_PATH")
         .args(["--backend", crate::BACKEND]);
@@ -2570,18 +2571,35 @@ fn test_default_queue_path() {
     let dir = TempDir::new().unwrap();
     let qp = dir.path().join(".sift").join("issues.jsonl");
 
-    let output = sq_cmd()
-        .current_dir(dir.path())
-        .env_remove("SQ_QUEUE_PATH")
+    let data = dir.path().join("data");
+    let command = || {
+        let mut cmd = sq_cmd();
+        cmd.current_dir(dir.path()).env("XDG_DATA_HOME", &data);
+        cmd
+    };
+    command()
         .args(["add", "--text", "default path test"])
-        .output()
-        .unwrap();
-
-    assert!(output.status.success());
-    super::assert_storage(&qp, true);
-
-    let content = persisted(&qp);
-    assert!(content.contains("default path test"));
+        .assert()
+        .success();
+    command()
+        .args(["list", "--json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("default path test"));
+    if crate::BACKEND == "filesystem" {
+        super::assert_storage(&qp, true);
+        assert!(!data.exists());
+    } else {
+        super::assert_storage(&qp, false);
+        let entries = fs::read_dir(data.join("sq/projects"))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(fs::read(entries[0].path())
+            .unwrap()
+            .starts_with(b"SQLite format 3\0"));
+    }
 }
 
 #[test]

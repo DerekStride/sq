@@ -111,6 +111,7 @@ fn shared_file_bootstraps_in_either_order_and_concurrently() {
 #[test]
 fn refuses_foreign_experimental_and_future_databases_before_wal() {
     for (schema,message) in [
+        ("CREATE TABLE old(x); DROP TABLE old;","new file"),
         ("PRAGMA application_id=42;","new file"),
         ("PRAGMA application_id=0x53515131; PRAGMA user_version=1;","new file"),
         ("CREATE TABLE other(value TEXT);","new file"),
@@ -122,6 +123,7 @@ fn refuses_foreign_experimental_and_future_databases_before_wal() {
         let path=dir.path().join("shared.db");
         Connection::open(&path).unwrap().execute_batch(schema).unwrap();
         let before=fs::read(&path).unwrap();
+        assert!(!before.is_empty());
         let out=add(dir.path()).output().unwrap();
         let err=String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success() && err.contains(message),"{schema}: {err}");
@@ -228,4 +230,194 @@ fn home_fallback_absolute_path_and_malformed_config() {
     .unwrap();
     run(sq(root).env("HOME", root), &["add", "--title", "test"]);
     assert!(path.is_file());
+}
+
+#[test]
+fn accepts_symlinked_ancestors_but_rejects_final_symlinks() {
+    use std::os::unix::fs::symlink;
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let real = root.join("real");
+    let alias = root.join("alias");
+    fs::create_dir(&real).unwrap();
+    symlink(&real, &alias).unwrap();
+    let cmd = |name: &str| {
+        let mut c = sq(root);
+        c.args(["--backend", "sqlite", "--sqlite-path", name]);
+        c
+    };
+    fs::write(real.join("database"), []).unwrap();
+    let id = run(&mut cmd("alias/database"), &["add", "--title", "first"]);
+    run(&mut cmd("real/database"), &["show", &id]);
+    let before = fs::read(real.join("database")).unwrap();
+    for target in ["database", "missing"] {
+        let link = format!("alias/{target}-link");
+        symlink(target, root.join(&link)).unwrap();
+        for args in [&["list"][..], &["add", "--title", "second"]] {
+            let out = cmd(&link).args(args).output().unwrap();
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains("symlink"));
+        }
+    }
+    assert_eq!(fs::read(real.join("database")).unwrap(), before);
+    assert!(!real.join("missing").exists());
+}
+
+#[test]
+fn blocked_writer_cannot_write_after_schema_upgrade() {
+    let dir = tempdir().unwrap();
+    assert!(add(dir.path()).output().unwrap().status.success());
+    let db = Connection::open(dir.path().join("shared.db")).unwrap();
+    db.execute_batch(
+        "BEGIN IMMEDIATE; UPDATE agent_tools_schema_versions SET version=2 WHERE tool='sq';",
+    )
+    .unwrap();
+    let mut child = add(dir.path())
+        .stderr(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(child.try_wait().unwrap().is_none());
+    db.execute_batch("COMMIT").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Unsupported SQ schema version 2"));
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM sq_tasks", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn xdg_isolates_projects_nested_queues_worktrees_and_global() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let data = root.join("data");
+    let project = root.join("main");
+    let other = root.join("other");
+    let linked = root.join("linked");
+    let nested = project.join("package");
+    let child = nested.join("src");
+    fs::create_dir_all(&child).unwrap();
+    fs::create_dir(&other).unwrap();
+    let git = |cwd: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&project, &["init", "-q"]);
+    git(&other, &["init", "-q"]);
+    git(
+        &project,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "init",
+        ],
+    );
+    git(
+        &project,
+        &["worktree", "add", "--detach", "../linked", "HEAD"],
+    );
+    fs::create_dir(nested.join(".sift")).unwrap();
+    fs::write(nested.join(".sift/issues.jsonl"), "").unwrap();
+    let command = |cwd: &Path| {
+        let mut cmd = sq(cwd);
+        cmd.env("XDG_DATA_HOME", &data).env("SQ_BACKEND", "sqlite");
+        cmd
+    };
+    for (cwd, name) in [
+        (&project, "main"),
+        (&other, "other"),
+        (&linked, "linked"),
+        (&child, "package"),
+    ] {
+        run(&mut command(cwd), &["add", "--title", name]);
+    }
+    run(
+        &mut command(&project),
+        &["--global", "add", "--title", "global"],
+    );
+    for (cwd, name) in [
+        (&project, "main"),
+        (&other, "other"),
+        (&linked, "linked"),
+        (&nested, "package"),
+    ] {
+        let list = run(&mut command(cwd), &["list", "--json"]);
+        let items: serde_json::Value = serde_json::from_str(&list).unwrap();
+        assert_eq!(items.as_array().unwrap().len(), 1);
+        assert_eq!(items[0]["title"], name);
+    }
+    assert_eq!(fs::read_dir(data.join("sq/projects")).unwrap().count(), 4);
+    assert!(data.join("sq/issues.jsonl.sqlite3").is_file());
+    assert!(!project.join(".sift").exists());
+    assert_eq!(fs::read(nested.join(".sift/issues.jsonl")).unwrap(), b"");
+    assert_eq!(
+        run(
+            command(&project).env("XDG_DATA_HOME", root.join("fresh")),
+            &["list", "--json"]
+        ),
+        "[]"
+    );
+}
+
+#[test]
+fn relative_or_empty_xdg_roots_use_absolute_home() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let home = root.join("home");
+    fs::create_dir_all(home.join(".config/sq")).unwrap();
+    fs::write(home.join(".config/sq/config.toml"), "backend='sqlite'").unwrap();
+    fs::create_dir_all(root.join("relative/sq")).unwrap();
+    fs::write(root.join("relative/sq/config.toml"), "backend='http'").unwrap();
+    for value in ["", "relative"] {
+        let cmd = || {
+            let mut c = sq(root);
+            c.env("HOME", &home)
+                .env("XDG_CONFIG_HOME", value)
+                .env("XDG_DATA_HOME", value);
+            c
+        };
+        run(&mut cmd(), &["add", "--title", "local"]);
+        run(&mut cmd(), &["-g", "add", "--title", "global"]);
+        assert!(!root.join(".sift").exists());
+        assert_eq!(
+            fs::read_dir(home.join(".local/share/sq/projects"))
+                .unwrap()
+                .count(),
+            1
+        );
+        assert!(home.join(".local/share/sq/issues.jsonl.sqlite3").exists());
+        assert!(!root.join("relative/sq/projects").exists());
+        assert!(!root.join("relative/sq/issues.jsonl.sqlite3").exists());
+    }
+    let out = sq(root)
+        .env("HOME", "relative")
+        .args(["--backend", "sqlite", "add", "--title", "fail"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(!root.join("relative/.local").exists());
+    run(
+        sq(root)
+            .env("SQ_BACKEND", "sqlite")
+            .env("SQ_SQLITE_PATH", "exact.db"),
+        &["-g", "add", "--title", "explicit"],
+    );
+    assert!(root.join("exact.db").is_file());
 }

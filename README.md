@@ -60,7 +60,7 @@ claude plugin install sq
 
 By default, `sq` discovers the nearest existing `.sift/issues.jsonl` within the current git worktree and otherwise falls back to `<cwd>/.sift/issues.jsonl`. Outside git repositories, it also falls back to `.sift/issues.jsonl` in the current directory.
 
-Use `-g, --global` to select the user-global queue at `$XDG_DATA_HOME/sq/issues.jsonl`, or `$HOME/.local/share/sq/issues.jsonl` when `XDG_DATA_HOME` is unset. `sq` creates the queue on the first write. To select another path, use:
+Use `-g, --global` to select the user-global queue at `$XDG_DATA_HOME/sq/issues.jsonl`, or `$HOME/.local/share/sq/issues.jsonl` when `XDG_DATA_HOME` is unset, empty or relative. `sq` creates the queue on the first write. To select another path, use:
 
 - `-q, --queue <PATH>`
 - `SQ_QUEUE_PATH=<PATH>`
@@ -69,7 +69,7 @@ Use `-g, --global` to select the user-global queue at `$XDG_DATA_HOME/sq/issues.
 
 SQ defaults to `filesystem` (JSONL). To share a local SQLite file with Agent Mail, Agent ID or Agent Question, put the same absolute filename in each tool’s own configuration. Any subset of tools can use the file independently.
 
-SQ reads `$XDG_CONFIG_HOME/sq/config.toml`, falling back to `$HOME/.config/sq/config.toml` when `XDG_CONFIG_HOME` is empty or unset. A missing file is fine. Invalid TOML, unknown keys and unsupported backend names produce an error.
+SQ reads `$XDG_CONFIG_HOME/sq/config.toml`, falling back to `$HOME/.config/sq/config.toml` when `XDG_CONFIG_HOME` is unset, empty or relative. Both XDG fallbacks require an absolute `HOME`. A missing file is fine. Invalid TOML, unknown keys and unsupported backend names produce an error.
 
 ```toml
 backend = "sqlite"
@@ -81,15 +81,23 @@ path = "/absolute/path/agent-tools.sqlite3"
 | Setting | Flag | Environment | TOML | Default |
 | --- | --- | --- | --- | --- |
 | Backend | `--backend` | `SQ_BACKEND` | `backend` | `filesystem` |
-| Database file | `--sqlite-path` | `SQ_SQLITE_PATH` | `sqlite.path` | Private queue sibling |
+| Database file | `--sqlite-path` | `SQ_SQLITE_PATH` | `sqlite.path` | XDG project database |
 
 For each setting, the flag wins over the environment, then TOML, then the default. Paths from TOML are relative to the config directory. Flag and environment paths are relative to the working directory. Only `sqlite` opens the database. A path alone leaves the selected backend unchanged. `http` exits with `HTTP backend not implemented` before opening storage.
 
 An explicit SQLite path is the exact filename and selects one queue across projects. It bypasses queue discovery, `-q`, `--global` and `SQ_QUEUE_PATH`. For example, `sq --backend sqlite --sqlite-path ./shared.db list` uses `./shared.db`.
 
-Without an explicit SQLite path, the private database location follows the existing queue selection. Either `--queue` or `--global` overrides `SQ_QUEUE_PATH`, which overrides discovery. SQ appends `.sqlite3` to that queue path, so `-q work.jsonl` uses `work.jsonl.sqlite3` and the local default is `.sift/issues.jsonl.sqlite3`. SQLite discovery recognizes either sibling. Filesystem discovery only checks JSONL. In a linked worktree, discovery also checks the corresponding directory and ancestors in the main worktree before falling back to the current directory.
+Without an explicit database filename, `--queue` or `--global` takes precedence over `SQ_QUEUE_PATH`, then SQ uses project discovery. The data directory is `$XDG_DATA_HOME/sq` or `$HOME/.local/share/sq`.
+
+- Explicit queue paths keep the sibling convention. For example, `-q work.jsonl` selects `work.jsonl.sqlite3`.
+- `--global` uses `issues.jsonl.sqlite3` in the data directory.
+- Implicit project databases use `projects/<scope>.sqlite3` in the data directory. Inside Git, SQ uses the nearest ancestor containing `.sift/issues.jsonl` within the current worktree, otherwise the worktree root. Outside Git it uses the current directory. The scope is the 32-digit hexadecimal FNV-1a 128 hash of that canonical directory’s path bytes. Linked worktrees have independent databases. Filesystem discovery still checks the main worktree as a fallback.
+
+Moving a project or introducing a nearer queue marker can change its scope. Prior experimental project siblings are left in place. To reuse a compatible file, select it explicitly with `--sqlite-path`. Parent directories may be symlinks, but the database filename must not be one.
 
 #### Sharing and compatibility
+
+See the [shared SQLite protocol](doc/shared-sqlite.md) for ownership and migration rules and [SQ operations](doc/queue-operations.md) for ordering, errors and atomicity.
 
 Use a local filesystem on a single machine. SQLite runs in WAL mode with a 15-second busy timeout and one writer at a time. Avoid network mounts. Each component owns its tables and version row. SQ uses the `sq_` namespace and version 1 in `agent_tools_schema_versions` under the agent-tools application ID `0x4147544C`. The global `user_version` stays zero.
 

@@ -9,7 +9,7 @@ pub enum Store {
 }
 
 impl Store {
-    pub fn resolve(cli: &Cli) -> Result<Self> {
+    fn settings(cli: &Cli) -> Result<(Backend, crate::config::Config)> {
         let config = crate::config::Config::load()?;
         let backend = match cli.backend {
             Some(b) => b,
@@ -26,6 +26,16 @@ impl Store {
         if matches!(backend, Backend::Http) {
             anyhow::bail!("HTTP backend not implemented");
         }
+        Ok((backend, config))
+    }
+
+    /// Validate the selected backend without requiring a queue for sq prime.
+    pub fn validate_backend(cli: &Cli) -> Result<()> {
+        Self::settings(cli).map(|_| ())
+    }
+
+    pub fn resolve(cli: &Cli) -> Result<Self> {
+        let (backend, config) = Self::settings(cli)?;
         if matches!(backend, Backend::Filesystem) {
             let path = crate::queue_path::resolve_queue_path(cli.queue.as_ref(), cli.global)?;
             return Ok(Self::Filesystem(Queue::new(path)));
@@ -47,7 +57,7 @@ impl Store {
                     std::env::current_dir()?.join(path)
                 }
             }
-            None => crate::queue_path::resolve_path(cli.queue.as_ref(), cli.global, true)?,
+            None => crate::queue_path::resolve_sqlite_path(cli.queue.as_ref(), cli.global)?,
         };
         Ok(Self::sqlite(path))
     }

@@ -17,16 +17,16 @@ pub(crate) struct SqliteConfig {
     pub path: Option<PathBuf>,
 }
 
+pub(crate) fn absolute_env(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
 impl Config {
     pub fn load() -> Result<Self> {
-        let root = env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                env::var_os("HOME")
-                    .filter(|v| !v.is_empty())
-                    .map(|home| PathBuf::from(home).join(".config"))
-            });
+        let root = absolute_env("XDG_CONFIG_HOME")
+            .or_else(|| absolute_env("HOME").map(|home| home.join(".config")));
         let Some(root) = root else {
             return Ok(Self::default());
         };
