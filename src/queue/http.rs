@@ -2,7 +2,7 @@
 use super::{Item, NewItem, UpdateAttrs};
 use anyhow::{ensure, Context, Result};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::time::Duration;
+use std::{io::BufReader, time::Duration};
 
 pub const ADD: &str = "/v1/sq/add";
 pub const FIND: &str = "/v1/sq/find";
@@ -104,6 +104,13 @@ impl Client {
                 .read_json::<Failure>()
                 .with_context(|| format!("SQ HTTP {status} on {path}: invalid error response"))?;
             anyhow::bail!("SQ HTTP {status} ({:?}): {}", failure.kind, failure.message);
+        }
+        if path == LIST {
+            // Lists aggregate an entire workspace. Stream JSON from the trusted
+            // service instead of inheriting ureq's per-response 10 MiB limit.
+            let reader = BufReader::new(response.body_mut().as_reader());
+            return serde_json::from_reader(reader)
+                .with_context(|| format!("Invalid SQ HTTP response on {path}"));
         }
         response.body_mut().read_json().with_context(|| {
             format!(

@@ -6,7 +6,7 @@ use std::path::Path;
 mod claims;
 mod cli;
 mod queue;
-mod remote;
+pub(crate) mod remote;
 
 fn assert_storage(base: &Path, populated: bool) {
     let mut db = base.as_os_str().to_owned();
