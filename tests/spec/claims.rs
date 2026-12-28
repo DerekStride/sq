@@ -10,6 +10,9 @@ fn dependency_lifecycle_and_competing_claims() {
         let mut c = sq(dir.path());
         c.env("XDG_DATA_HOME", dir.path().join("data"))
             .args(["--backend", crate::BACKEND]);
+        if crate::BACKEND == "http" {
+            c.env("SQ_HTTP_URL", super::remote::url());
+        }
         c
     };
     let first = run(&mut command(), &["add", "--title", "first"]);

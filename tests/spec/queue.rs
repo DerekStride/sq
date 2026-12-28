@@ -9,6 +9,7 @@ struct QueueFixture {
 fn test_queue(dir: &TempDir) -> QueueFixture {
     let path = dir.path().join("queue.jsonl");
     let store = match crate::BACKEND {
+        "http" => Store::Http(sift_queue::queue::http::Client::new(&super::remote::url()).unwrap()),
         "sqlite" => Store::sqlite(path.with_extension("jsonl.sqlite3")),
         "filesystem" => Store::Filesystem(Queue::new(path)),
         name => panic!("Unknown spec backend {name}"),

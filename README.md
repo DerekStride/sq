@@ -82,8 +82,19 @@ path = "/absolute/path/agent-tools.sqlite3"
 | --- | --- | --- | --- | --- |
 | Backend | `--backend` | `SQ_BACKEND` | `backend` | `filesystem` |
 | Database file | `--sqlite-path` | `SQ_SQLITE_PATH` | `sqlite.path` | XDG project database |
+| HTTP base URL | `--http-url` | `SQ_HTTP_URL` | `http.url` | required for HTTP |
 
-For each setting, the flag wins over the environment, then TOML, then the default. Paths from TOML are relative to the config directory. Flag and environment paths are relative to the working directory. Only `sqlite` opens the database. A path alone leaves the selected backend unchanged. `http` exits with `HTTP backend not implemented` before opening storage.
+For each setting, the flag wins over the environment, then TOML, then the default. Paths from TOML are relative to the config directory. Flag and environment paths are relative to the working directory. Only `sqlite` opens the database. A path alone leaves the selected backend unchanged. A URL alone also leaves the backend unchanged.
+
+For an SQ v1 service on a trusted loopback connection:
+
+```sh
+export SQ_BACKEND=http SQ_HTTP_URL=http://127.0.0.1:3000
+sq add --title "Review patch"
+sq list --ready
+```
+
+Equivalently, set `backend = "http"` and `[http]` with `url = "http://127.0.0.1:3000"` in config.toml. One service URL selects one workspace. Local queue flags, discovery and SQLite paths cannot route a remote request. This initial transport uses plain HTTP without authentication. There is no local fallback or automatic mutation retry. After a lost response, inspect state before repeating a write. See the [operation contract](doc/queue-operations.md).
 
 An explicit SQLite path is the exact filename and selects one queue across projects. It bypasses queue discovery, `-q`, `--global` and `SQ_QUEUE_PATH`. For example, `sq --backend sqlite --sqlite-path ./shared.db list` uses `./shared.db`.
 

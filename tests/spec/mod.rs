@@ -6,6 +6,7 @@ use std::path::Path;
 mod claims;
 mod cli;
 mod queue;
+pub(crate) mod remote;
 
 fn assert_storage(base: &Path, populated: bool) {
     let mut db = base.as_os_str().to_owned();
@@ -23,7 +24,7 @@ fn assert_storage(base: &Path, populated: bool) {
         "{}",
         db.display()
     );
-    if populated {
+    if populated && BACKEND != "http" {
         if BACKEND == "sqlite" {
             assert!(std::fs::read(db).unwrap().starts_with(b"SQLite format 3\0"));
         } else {

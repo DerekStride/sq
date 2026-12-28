@@ -5,6 +5,7 @@ pub fn sq(dir: &Path) -> Command {
     c.current_dir(dir)
         .env_remove("SQ_QUEUE_PATH")
         .env_remove("SQ_BACKEND")
+        .env_remove("SQ_HTTP_URL")
         .env_remove("SQ_SQLITE_PATH")
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("HOME")
