@@ -1022,3 +1022,44 @@ fn deletion_between_lookup_and_claim_returns_not_found() {
         .is_none());
     assert!(queue.store.find(&task.id).unwrap().is_none());
 }
+
+#[test]
+fn size_checks_are_atomic_and_leave_room_for_claim() {
+    use sift_queue::queue::MAX_TASK_BYTES;
+    let dir = TempDir::new().unwrap();
+    let store = test_queue(&dir).store;
+    let task = |n| NewItem {
+        title: Some("x".repeat(n)),
+        description: None,
+        sources: vec![],
+        metadata: serde_json::json!({}),
+        blocked_by: vec![],
+        priority: None,
+    };
+    let err = store
+        .push_many_with_description(vec![task(1), task(MAX_TASK_BYTES)])
+        .unwrap_err();
+    assert!(err.to_string().contains("1 MiB"));
+    let batch = (0..9).map(|_| task(950_000)).collect();
+    let err = store.push_many_with_description(batch).unwrap_err();
+    assert!(err.to_string().contains("8 MiB"));
+    assert!(store.ready().unwrap().is_empty());
+    let original = store
+        .push_many_with_description(vec![task(MAX_TASK_BYTES - 256)])
+        .unwrap()
+        .remove(0);
+    let attrs = UpdateAttrs {
+        description: Some("y".repeat(512)),
+        ..Default::default()
+    };
+    assert!(store
+        .claim(&original, attrs)
+        .unwrap_err()
+        .to_string()
+        .contains("1 MiB"));
+    assert_eq!(store.find(&original.id).unwrap().as_ref(), Some(&original));
+    assert!(store
+        .claim(&original, Default::default())
+        .unwrap()
+        .is_some());
+}

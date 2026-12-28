@@ -27,6 +27,8 @@ const ID_ALPHABET: [char; 32] = [
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'j',
     'k', 'm', 'n', 'p', 'q', 'r', 's', 't', 'v', 'w', 'x', 'y', 'z',
 ];
+pub const MAX_TASK_BYTES: usize = 1024 * 1024;
+const MAX_BATCH_BYTES: usize = 8 * MAX_TASK_BYTES;
 const MIN_GENERATED_ID_LENGTH: usize = 3;
 // 10% is intentional for now; reduce this if collision retries become too frequent in production.
 const ID_SPACE_OCCUPANCY_THRESHOLD_PERCENT: usize = 10;
@@ -81,6 +83,23 @@ fn is_empty_json_vec(v: &[serde_json::Value]) -> bool {
 /// computed status in read-oriented output) must first call
 /// `with_computed_status(...)`.
 impl Item {
+    // Reserve a fixed status width so claiming a full task never consumes space.
+    fn budget_bytes(&self) -> Result<usize> {
+        Ok(serde_json::to_vec(self)?.len() - self.status.len() + "in_progress".len())
+    }
+
+    fn check_size(&self, previous: Option<&Item>) -> Result<()> {
+        let bytes = self.budget_bytes()?;
+        if bytes > MAX_TASK_BYTES
+            && bytes > previous.map(Item::budget_bytes).transpose()?.unwrap_or(0)
+        {
+            anyhow::bail!(OperationError::Invalid(format!(
+                "Task exceeds the 1 MiB JSON limit ({bytes} bytes). Reduce task content or reference a file."
+            )));
+        }
+        Ok(())
+    }
+
     pub fn to_json_value(&self) -> serde_json::Value {
         serde_json::to_value(self).expect("item serialization should succeed")
     }
@@ -233,7 +252,7 @@ impl Queue {
         self.with_exclusive_lock(|f| {
             let existing = read_items(f, &self.path);
             let existing_ids: HashSet<String> = existing.iter().map(|i| i.id.clone()).collect();
-            let created = Self::create_items(items, existing_ids);
+            let created = Self::create_items(items, existing_ids)?;
             f.seek(std::io::SeekFrom::End(0))?;
             for item in &created {
                 writeln!(f, "{}", item.to_json_string())?;
@@ -357,6 +376,7 @@ impl Queue {
             let item = &mut items[index];
 
             Self::apply_update(item, attrs)?;
+            item.check_size(Some(&original))?;
             if *item == original {
                 return Ok(Some(original));
             }
@@ -387,7 +407,7 @@ impl Queue {
 
     // ── Private helpers ─────────────────────────────────────────────────
 
-    fn create_items(items: Vec<NewItem>, mut existing_ids: HashSet<String>) -> Vec<Item> {
+    fn create_items(items: Vec<NewItem>, mut existing_ids: HashSet<String>) -> Result<Vec<Item>> {
         let now = now_iso8601();
         let mut created = Vec::with_capacity(items.len());
 
@@ -409,9 +429,15 @@ impl Queue {
                 errors: Vec::new(),
             };
 
+            item.check_size(None)?;
             created.push(item);
         }
-        created
+        if serde_json::to_vec(&created)?.len() > MAX_BATCH_BYTES {
+            anyhow::bail!(OperationError::Invalid(
+                "Created tasks exceed the 8 MiB JSON batch limit. Split the batch.".into()
+            ));
+        }
+        Ok(created)
     }
     fn apply_update(item: &mut Item, attrs: UpdateAttrs) -> Result<()> {
         if let Some(status) = &attrs.status {

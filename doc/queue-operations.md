@@ -36,3 +36,14 @@ POST JSON to the following paths relative to the base URL. The [Rust request typ
 Omit unchanged attributes. Explicit null clears priority. Errors contain `kind` and `message`: invalid input (4xx, `invalid`), stale edits or failed readiness (409, `conflict`), storage failure (500, `storage`). Read current state before deciding whether to retry.
 
 For live conformance, run `SQ_SPEC_SERVER=/absolute/path/to/server cargo test --locked --features http-spec --test http`. The harness launches an isolated process per test with `SQ_SQLITE_PATH` and `BIND_ADDR=127.0.0.1:0`, expecting `Listening on http://127.0.0.1:<port>` as its first stderr line. Normal tests require no server.
+
+## Size limits
+
+A new task may use up to 1 MiB (1,048,576 bytes) of compact UTF-8 JSON,
+including generated fields and escaping. Status reserves the width of
+`in_progress` so a claim always fits. Existing larger tasks may stay the same
+size or shrink. Removal is unrestricted. A batch may produce up to 8 MiB of
+compact JSON (the array of created records), keeping the add response below
+the client's 10 MiB limit. Split larger batches or reference files by path.
+These checks precede persistence and never truncate content. Lists have no
+aggregate task budget.

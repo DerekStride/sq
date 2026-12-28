@@ -159,7 +159,14 @@ pub fn execute(args: &CollectArgs, queue: Store) -> Result<i32> {
     let items = queue.push_many_with_description(new_items)?;
 
     if args.json {
-        let items = queue.items_with_computed_status(items)?;
+        let items = queue
+            .items_with_computed_status(items.clone())
+            .unwrap_or_else(|err| {
+                eprintln!(
+                    "Warning: add committed. Showing stored status because display failed: {err}"
+                );
+                items
+            });
         let json_values: Vec<serde_json::Value> = items.iter().map(|i| i.to_json_value()).collect();
         let json = serde_json::to_string_pretty(&json_values)?;
         println!("{}", json);
