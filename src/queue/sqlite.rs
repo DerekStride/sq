@@ -179,7 +179,7 @@ impl Sqlite {
         }
         self.transaction(true, |db| {
             let ids = ids(db, "SELECT id FROM sq_tasks")?;
-            let created = Queue::create_items(items, ids);
+            let created = Queue::create_items(items, ids)?;
             for item in &created {
                 save(db, item)?;
             }
@@ -230,6 +230,7 @@ impl Sqlite {
                 bail!(OperationError::Changed);
             }
             Queue::apply_update(&mut item, attrs)?;
+            item.check_size(Some(expected))?;
             if &item != expected {
                 item.updated_at = now_iso8601();
                 save(db, &item)?;

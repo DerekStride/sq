@@ -123,7 +123,14 @@ pub fn execute(args: &AddArgs, queue: Store) -> Result<i32> {
         .remove(0);
 
     if args.json {
-        let item = queue.item_with_computed_status(item)?;
+        let item = queue
+            .item_with_computed_status(item.clone())
+            .unwrap_or_else(|err| {
+                eprintln!(
+                    "Warning: add committed. Showing stored status because display failed: {err}"
+                );
+                item
+            });
         let json = serde_json::to_string_pretty(&item.to_json_value())?;
         println!("{}", json);
     } else {
